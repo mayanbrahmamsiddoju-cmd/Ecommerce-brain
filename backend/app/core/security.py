@@ -1,6 +1,7 @@
 import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import bcrypt
@@ -43,6 +44,19 @@ class AccessTokenSettings:
             raise ConfigurationError("JWT RSA keys must belong to the same key pair")
 
 
+def _read_key(name: str) -> str:
+    value = os.getenv(name, "")
+    path = os.getenv(f"{name}_FILE", "")
+    if value and path:
+        raise ConfigurationError(f"Configure only one of {name} or {name}_FILE")
+    if path:
+        try:
+            return Path(path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError, ValueError):
+            raise ConfigurationError(f"Cannot read {name}_FILE") from None
+    return value.replace("\\n", "\n")
+
+
 def access_token_settings() -> AccessTokenSettings:
     if (os.getenv("JWT_ALGORITHM") or "RS256") != "RS256":
         raise ConfigurationError("JWT_ALGORITHM must be RS256")
@@ -51,8 +65,8 @@ def access_token_settings() -> AccessTokenSettings:
     except ValueError:
         raise ConfigurationError("ACCESS_TOKEN_MINUTES must be an integer") from None
     return AccessTokenSettings(
-        private_key=os.getenv("JWT_PRIVATE_KEY", "").replace("\\n", "\n"),
-        public_key=os.getenv("JWT_PUBLIC_KEY", "").replace("\\n", "\n"),
+        private_key=_read_key("JWT_PRIVATE_KEY"),
+        public_key=_read_key("JWT_PUBLIC_KEY"),
         lifetime_minutes=minutes,
     )
 
