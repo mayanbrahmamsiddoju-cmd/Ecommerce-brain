@@ -13,15 +13,25 @@ from app.config import ConfigurationError
 from app.core.exceptions import ApiError
 from app.core.permissions import Permission, Role
 from app.database.models.audit_event import AuditEvent
-from app.database.models.ingestion import DatasetSource
+from app.database.models.ingestion import (
+    DataQualityIssue,
+    DatasetSource,
+    IngestionBatch,
+)
 from app.database.models.user import User
 from app.database.session import get_session
 from app.dependencies import AuthenticatedUser, require_permission
 from app.ingestion.catalog import DatasetSelection
-from app.ingestion.repository import DatasetVersionConflict, create_source, register_version
+from app.ingestion.repository import (
+    DatasetVersionConflict,
+    create_source,
+    register_version,
+)
 
 router = APIRouter(prefix="/api/v1/ingestion", tags=["ingestion"])
-Admin = Annotated[AuthenticatedUser, Depends(require_permission(Permission.MANAGE_INGESTION))]
+Admin = Annotated[
+    AuthenticatedUser, Depends(require_permission(Permission.MANAGE_INGESTION))
+]
 
 
 class RegisterSourceRequest(BaseModel):
@@ -61,45 +71,149 @@ def _check_admin(session: Session, admin: AuthenticatedUser) -> None:
 
 
 @router.post("/sources", response_model=RegisteredSource, status_code=201)
-def register_source(body: RegisterSourceRequest, request: Request, admin: Admin) -> RegisteredSource:
+def register_source(
+    body: RegisterSourceRequest, request: Request, admin: Admin
+) -> RegisteredSource:
     """Register catalog metadata only; no source bytes are read or published."""
     manifest = body.selection.manifest
     # Database column lengths are narrower than the reusable manifest contract.
-    if any(len(value) > 255 for value in (
-        manifest.source_name, manifest.publisher, manifest.license_id,
-        manifest.geography, manifest.source_version,
-    )):
-        raise ApiError(422, "VALIDATION_ERROR", "Source metadata exceeds the allowed length.")
+    if any(
+        len(value) > 255
+        for value in (
+            manifest.source_name,
+            manifest.publisher,
+            manifest.license_id,
+            manifest.geography,
+            manifest.source_version,
+        )
+    ):
+        raise ApiError(
+            422, "VALIDATION_ERROR", "Source metadata exceeds the allowed length."
+        )
     try:
         with get_session() as session:
             _check_admin(session, admin)
             if body.source_id is None:
                 source = create_source(session, body.selection)
             else:
-                source = session.get(DatasetSource, body.source_id)
+                source = session.scalar(
+                    select(DatasetSource)
+                    .where(DatasetSource.id == body.source_id)
+                    .with_for_update()
+                )
                 if source is None:
-                    raise ApiError(404, "RESOURCE_NOT_FOUND", "Dataset source not found.")
-                # Registering a version cannot change an existing review decision.
+                    raise ApiError(
+                        404, "RESOURCE_NOT_FOUND", "Dataset source not found."
+                    )
+                if source.domain != body.selection.domain:
+                    raise ApiError(
+                        409, "CONFLICT", "Source domain does not match the catalog."
+                    )
                 review = body.selection.model_dump(mode="json", exclude={"manifest"})
-                if source.selection_review != review or source.domain != body.selection.domain:
-                    raise ApiError(409, "CONFLICT", "Source review does not match the catalog.")
+                if source.selection_review != review:
+                    session.add(
+                        AuditEvent(
+                            actor_id=admin.id,
+                            action="DATASET_REVIEW_UPDATED",
+                            resource_type="DATASET_SOURCE",
+                            resource_id=source.id,
+                            request_id=request.state.request_id,
+                            before_data=source.selection_review,
+                            after_data=review,
+                        )
+                    )
+                    source.selection_review = review
             version = register_version(session, source.id, manifest)
-            session.add(AuditEvent(
-                actor_id=admin.id,
-                action="DATASET_VERSION_REGISTERED",
-                resource_type="DATASET_SOURCE",
-                resource_id=source.id,
-                request_id=request.state.request_id,
-                after_data={"dataset_version_id": str(version.id)},
-            ))
-            result = RegisteredSource(source_id=source.id, dataset_version_id=version.id,
-                                      status=body.selection.status.value)
+            session.add(
+                AuditEvent(
+                    actor_id=admin.id,
+                    action="DATASET_VERSION_REGISTERED",
+                    resource_type="DATASET_SOURCE",
+                    resource_id=source.id,
+                    request_id=request.state.request_id,
+                    after_data={"dataset_version_id": str(version.id)},
+                )
+            )
+            result = RegisteredSource(
+                source_id=source.id,
+                dataset_version_id=version.id,
+                status=body.selection.status.value,
+            )
             session.commit()
             return result
     except DatasetVersionConflict:
-        raise ApiError(409, "CONFLICT", "Dataset version conflicts with existing metadata.") from None
+        raise ApiError(
+            409, "CONFLICT", "Dataset version conflicts with existing metadata."
+        ) from None
     except (ConfigurationError, SQLAlchemyError):
-        raise ApiError(503, "DEPENDENCY_UNAVAILABLE", "The service is not ready.") from None
+        raise ApiError(
+            503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."
+        ) from None
+
+
+@router.get("/batches/{batch_id}")
+def get_batch(batch_id: UUID, admin: Admin) -> dict:
+    try:
+        with get_session() as session:
+            _check_admin(session, admin)
+            batch = session.get(IngestionBatch, batch_id)
+            if batch is None:
+                raise ApiError(404, "RESOURCE_NOT_FOUND", "Ingestion batch not found.")
+            return {
+                "id": batch.id,
+                "dataset_version_id": batch.dataset_version_id,
+                "status": batch.status,
+                "started_at": batch.started_at,
+                "completed_at": batch.completed_at,
+                "rows_read": batch.rows_read,
+                "rows_accepted": batch.rows_accepted,
+                "rows_rejected": batch.rows_rejected,
+                "mapping_version": batch.mapping_version,
+                "transform_version": batch.transform_version,
+                "validation_summary": batch.validation_summary,
+            }
+    except (ConfigurationError, SQLAlchemyError):
+        raise ApiError(
+            503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."
+        ) from None
+
+
+@router.get("/batches/{batch_id}/issues")
+def list_batch_issues(
+    batch_id: UUID,
+    admin: Admin,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
+    try:
+        with get_session() as session:
+            _check_admin(session, admin)
+            if session.get(IngestionBatch, batch_id) is None:
+                raise ApiError(404, "RESOURCE_NOT_FOUND", "Ingestion batch not found.")
+            issues = session.scalars(
+                select(DataQualityIssue)
+                .where(DataQualityIssue.batch_id == batch_id)
+                .order_by(DataQualityIssue.id)
+                .offset(offset)
+                .limit(limit + 1)
+            ).all()
+            return {
+                "items": [
+                    {
+                        "id": issue.id,
+                        "severity": issue.severity,
+                        "rule_code": issue.rule_code,
+                        "source_row": issue.source_row,
+                        "resolution_status": issue.resolution_status,
+                    }
+                    for issue in issues[:limit]
+                ],
+                "next_offset": offset + limit if len(issues) > limit else None,
+            }
+    except (ConfigurationError, SQLAlchemyError):
+        raise ApiError(
+            503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."
+        ) from None
 
 
 @router.get("/sources")
@@ -112,12 +226,18 @@ def list_sources(
         with get_session() as session:
             _check_admin(session, admin)
             sources = session.scalars(
-                select(DatasetSource).order_by(DatasetSource.created_at, DatasetSource.id)
-                .offset(offset).limit(limit + 1)
+                select(DatasetSource)
+                .order_by(DatasetSource.created_at, DatasetSource.id)
+                .offset(offset)
+                .limit(limit + 1)
             ).all()
             return {
-                "items": [SourceView.model_validate(source) for source in sources[:limit]],
+                "items": [
+                    SourceView.model_validate(source) for source in sources[:limit]
+                ],
                 "next_offset": offset + limit if len(sources) > limit else None,
             }
     except (ConfigurationError, SQLAlchemyError):
-        raise ApiError(503, "DEPENDENCY_UNAVAILABLE", "The service is not ready.") from None
+        raise ApiError(
+            503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."
+        ) from None
