@@ -132,21 +132,25 @@ def register_source(
                     raise ApiError(
                         409, "CONFLICT", "Source domain does not match the catalog."
                     )
-                review = body.selection.model_dump(mode="json", exclude={"manifest"})
-                if source.selection_review != review:
-                    session.add(
-                        AuditEvent(
-                            actor_id=admin.id,
-                            action="DATASET_REVIEW_UPDATED",
-                            resource_type="DATASET_SOURCE",
-                            resource_id=source.id,
-                            request_id=request.state.request_id,
-                            before_data=source.selection_review,
-                            after_data=review,
-                        )
-                    )
-                    source.selection_review = review
             version = register_version(session, source.id, manifest)
+            # A selection applies only to the exact immutable version reviewed.
+            review = {
+                **body.selection.model_dump(mode="json", exclude={"manifest"}),
+                "dataset_version_id": str(version.id),
+            }
+            if source.selection_review != review:
+                session.add(
+                    AuditEvent(
+                        actor_id=admin.id,
+                        action="DATASET_REVIEW_UPDATED",
+                        resource_type="DATASET_SOURCE",
+                        resource_id=source.id,
+                        request_id=request.state.request_id,
+                        before_data=source.selection_review,
+                        after_data=review,
+                    )
+                )
+                source.selection_review = review
             session.add(
                 AuditEvent(
                     actor_id=admin.id,

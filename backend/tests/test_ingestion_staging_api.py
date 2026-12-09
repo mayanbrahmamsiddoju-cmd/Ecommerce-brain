@@ -127,6 +127,40 @@ def test_batch_staging_api(monkeypatch, tmp_path):
                 json={"selection": selection},
             )
             assert source.status_code == 201, source.text
+            second = {
+                **selection,
+                "manifest": {**selection["manifest"], "source_version": "v2"},
+                "status": "PENDING_REVIEW",
+                "license_reviewed": False,
+                "privacy_reviewed": False,
+                "rationale": None,
+            }
+            registered = await client.post(
+                "/api/v1/ingestion/sources",
+                headers=admin,
+                json={"source_id": source.json()["source_id"], "selection": second},
+            )
+            assert registered.status_code == 201, registered.text
+            blocked = await client.post(
+                "/api/v1/ingestion/batches",
+                headers=admin,
+                json={
+                    "batch_id": str(uuid4()),
+                    "dataset_version_id": source.json()["dataset_version_id"],
+                    "file_name": "data.csv",
+                    "required_columns": ["value"],
+                    "key_columns": ["id"],
+                    "mapping_version": "v1",
+                    "transform_version": "v1",
+                },
+            )
+            assert blocked.status_code == 422
+            reviewed = await client.post(
+                "/api/v1/ingestion/sources",
+                headers=admin,
+                json={"source_id": source.json()["source_id"], "selection": selection},
+            )
+            assert reviewed.status_code == 201, reviewed.text
             batch_id = uuid4()
             body = {
                 "batch_id": str(batch_id),

@@ -90,8 +90,12 @@ def stage_registered_csv(
     )
     if source is None:
         raise ValueError("Dataset source not found")
+    review = dict(source.selection_review)
+    reviewed_version = review.pop("dataset_version_id", None)
+    if reviewed_version != str(version.id):
+        raise ValueError("Dataset version requires its own review")
     selection = DatasetSelection.model_validate(
-        {**source.selection_review, "manifest": version.file_manifest}
+        {**review, "manifest": version.file_manifest}
     )
     if selection.status != SelectionStatus.SELECTED:
         raise ValueError("Dataset source is not selected for staging")
