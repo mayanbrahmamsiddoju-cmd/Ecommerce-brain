@@ -13,6 +13,18 @@ Scope: the four files identified by `archive-967e41e04fc3.json`, selected for re
 | Products | `product_id` is the observed unique, nonempty key. | Preserve the source identifier. No product name exists; do not fabricate one or map directly to the current required-name canonical table. |
 | Products | `product_category_name`, `product_name_lenght`, `product_description_lenght`, `product_photos_qty`, `product_weight_g`, `product_length_cm`, `product_height_cm`, `product_width_cm` | Retain source values, units and spelling as given, including nulls. Category normalization, numeric constraints and any translation require review; do not force into the existing restricted category enum. |
 
+## Candidate referential-integrity inspection
+
+A read-only, checksum-verified inspection of the four declared source files found:
+
+| Candidate relationship | Parent rows | Child rows | Missing parent keys | Duplicate parent keys | Missing child keys | Unmatched child rows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Orders `order_id` → items `order_id` | 99,441 | 112,650 | 0 | 0 | 0 | 0 |
+| Orders `order_id` → payments `order_id` | 99,441 | 103,886 | 0 | 0 | 0 | 0 |
+| Products `product_id` → items `product_id` | 32,951 | 112,650 | 0 | 0 | 0 | 0 |
+
+These counts are evidence about exact key values in this version, not approval of relationship semantics, canonical identity mappings, or publication. Inspect with `uv run --directory backend python -m app.ingestion.olist_relationships --data-root ../data`; no source rows or identifiers are printed. The profiler verifies both source hashes before and after each comparison. Parent uniqueness does not prove child uniqueness; see the separate composite-key profile.
+
 ## Publication gates
 
 All cross-file relationships remain candidates until source semantics and referential integrity are verified; a shared-looking key alone is not approval. The current canonical models require INR amounts, mandatory product names and customer emails, and do not carry record-level provenance. They are not compatible with this source. Phase 5 must address the model and migrations, provenance, BRL currency, source time semantics, status and eligibility policies, and identity mapping review before loading any canonical records. Preserve raw/staged artifacts and never silently merge Olist with the fictional Indian business.
