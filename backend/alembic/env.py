@@ -5,6 +5,12 @@ from sqlalchemy import create_engine, pool, text
 from alembic import context
 from app.config import database_url
 from app.database.base import Base
+from app.database.models import audit_event as audit_event
+from app.database.models import canonical as canonical
+from app.database.models import ingestion as ingestion
+from app.database.models import lineage as lineage
+from app.database.models import refresh_token as refresh_token
+from app.database.models import user as user
 
 config = context.config
 if config.config_file_name is not None:
