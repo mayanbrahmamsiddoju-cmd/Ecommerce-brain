@@ -16,6 +16,9 @@ node_modules/
 .venv/
 venv/
 
+# Raw datasets are excluded unless explicitly approved for redistribution
+/data/raw/
+
 # Generated files and caches
 __pycache__/
 *.py[cod]
