@@ -305,6 +305,41 @@ def test_batch_staging_api(monkeypatch, tmp_path):
             assert (
                 await client.post(url, headers=admin, json=failed_body)
             ).status_code == 409
+            (source_dir / "data.csv").write_bytes(contents)
+            other_name = f"source-{uuid4()}"
+            other_dir = raw_root / other_name / "v1"
+            other_dir.mkdir(parents=True)
+            (other_dir / "data.csv").write_bytes(contents)
+            other_selection = {
+                **selection,
+                "manifest": {**selection["manifest"], "source_name": other_name},
+            }
+            other_source = await client.post(
+                "/api/v1/ingestion/sources",
+                headers=second_admin,
+                json={"selection": other_selection},
+            )
+            assert other_source.status_code == 201, other_source.text
+            shared_id = str(uuid4())
+            first_request = {**body, "batch_id": shared_id}
+            other_request = {
+                **first_request,
+                "dataset_version_id": other_source.json()["dataset_version_id"],
+            }
+            collision_results = await asyncio.gather(
+                client.post(url, headers=admin, json=first_request),
+                client.post(url, headers=second_admin, json=other_request),
+            )
+            assert sorted(response.status_code for response in collision_results) == [
+                200,
+                409,
+            ]
+            winner = next(
+                response
+                for response in collision_results
+                if response.status_code == 200
+            )
+            assert winner.json()["staging_completed"] is True
             return batch_id
 
     try:

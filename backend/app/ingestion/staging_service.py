@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.database.models.ingestion import (
@@ -111,6 +111,12 @@ def stage_registered_csv(
         request["nonnegative_decimal_columns"] = list(nonnegative_decimal_columns)
     if timestamp_columns:
         request["timestamp_columns"] = list(timestamp_columns)
+    # Source locks do not protect a batch ID reused across different sources.
+    # A transaction-scoped advisory lock serializes that check across the catalog.
+    lock_key = int.from_bytes(
+        hashlib.sha256(batch_id.bytes).digest()[:8], "big", signed=True
+    )
+    session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
     existing = session.get(IngestionBatch, batch_id)
     if existing is not None:
         if (

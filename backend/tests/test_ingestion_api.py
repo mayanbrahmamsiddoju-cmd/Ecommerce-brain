@@ -138,13 +138,24 @@ def test_source_registry_end_to_end(monkeypatch):
             )
             assert reviewed.status_code == 201, reviewed.text
             assert reviewed.json()["dataset_version_id"] == version_id
-            listing = await client.get(url, headers=admin, params={"limit": 100})
-            assert listing.status_code == 200, listing.text
-            assert any(
-                item["id"] == source_id
-                and item["selection_review"]["status"] == "SELECTED"
-                for item in listing.json()["items"]
-            )
+            offset = 0
+            found = False
+            while True:
+                listing = await client.get(
+                    url, headers=admin, params={"limit": 100, "offset": offset}
+                )
+                assert listing.status_code == 200, listing.text
+                page = listing.json()
+                found = found or any(
+                    item["id"] == source_id
+                    and item["selection_review"]["status"] == "SELECTED"
+                    for item in page["items"]
+                )
+                if found or page["next_offset"] is None:
+                    break
+                assert page["next_offset"] > offset
+                offset = page["next_offset"]
+            assert found
             assert (
                 await client.get(url, headers=admin, params={"limit": 101})
             ).status_code == 422
