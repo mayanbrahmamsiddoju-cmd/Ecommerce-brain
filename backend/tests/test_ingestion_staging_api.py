@@ -249,6 +249,18 @@ def test_batch_staging_api(monkeypatch, tmp_path):
             with Session(engine) as session:
                 assert session.get(IngestionBatch, orphan_id) is None
             (source_dir / "data.csv").write_bytes(b"modified")
+            assert (
+                await client.post(url, headers=admin, json=recovered_body)
+            ).status_code == 409
+            (source_dir / "data.csv").unlink()
+            assert (
+                await client.post(url, headers=admin, json=recovered_body)
+            ).status_code == 409
+            (source_dir / "data.csv").write_bytes(contents)
+            assert (
+                await client.post(url, headers=admin, json=recovered_body)
+            ).json() == recovered.json()
+            (source_dir / "data.csv").write_bytes(b"modified")
             failed_body = {**body, "batch_id": str(uuid4())}
             failed = await client.post(url, headers=admin, json=failed_body)
             assert failed.status_code == 200

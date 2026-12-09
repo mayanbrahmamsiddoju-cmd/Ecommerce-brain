@@ -25,6 +25,7 @@ from app.database.models.ingestion import (
 )
 from app.ingestion.catalog import DatasetSelection, SelectionStatus, review_for_version
 from app.ingestion.pipeline import BatchStatus
+from app.ingestion.raw_verification import VerificationStatus, verify_raw_files
 from app.ingestion.staging import StagingError, StagingResult, stage_csv
 
 
@@ -122,6 +123,15 @@ def stage_registered_csv(
                 or _artifact_hashes(staging_root, batch_id) != expected_hashes
             ):
                 raise StagingBatchConflict("Staging artifacts cannot be verified")
+            entries = tuple(
+                item for item in selection.manifest.files if item.path == file_name
+            )
+            if len(entries) != 1:
+                raise StagingBatchConflict("Raw source cannot be verified")
+            file_manifest = selection.manifest.model_copy(update={"files": entries})
+            results = verify_raw_files(file_manifest, raw_version_dir)
+            if results[0].status != VerificationStatus.VERIFIED:
+                raise StagingBatchConflict("Raw source cannot be verified")
             return existing
         raise StagingBatchConflict("Batch cannot be resumed; use a new batch ID")
 
