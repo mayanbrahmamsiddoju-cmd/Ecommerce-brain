@@ -18,6 +18,14 @@ venv/
 
 # Raw datasets are excluded unless explicitly approved for redistribution
 /data/raw/
+/data/staging/*
+!/data/staging/.gitkeep
+/data/curated/*
+!/data/curated/.gitkeep
+/data/quarantine/*
+!/data/quarantine/.gitkeep
+/data/synthetic/*
+!/data/synthetic/.gitkeep
 
 # Generated files and caches
 __pycache__/
