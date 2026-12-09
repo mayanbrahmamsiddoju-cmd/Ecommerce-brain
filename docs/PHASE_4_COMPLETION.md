@@ -1,16 +1,19 @@
 # Phase 4 — ingestion status
 
-**Status: incomplete.** The earlier completion claim in this file was incorrect.
+**Status: incomplete.** A reviewed source manifest is not the same as an application database registration or a published canonical dataset.
 
-Implemented foundations include source/version registration, checksum verification, CSV profiling, batch staging with row quarantine, batch status and quality-issue APIs, and administrative source-identity mapping review. Staging is not canonical publication. A successful fixture-based test is not proof that a real source has been licensed, inspected or loaded.
+## Current state
+
+- Four checksum-identified Olist commerce files are selected for **restricted, local, non-commercial historical staging only**. `data/manifests/olist_commerce/SOURCE_REVIEW.md` records license metadata, privacy risks, constraints and the decision. Review, customer, seller and geolocation files are excluded. The raw files are Git-ignored.
+- `data/manifests/MAPPING_EXAMPLE_OLIST.md` documents observed fields and candidate keys. Canonical mappings, status normalization, timezones and joins remain unapproved. Olist BRL must never be stored in INR-only canonical fields.
+- Source/version registration, staging, batch tracking, row quarantine, checksum checking, retry reconciliation and mapping-review APIs exist. Quarantine artifacts contain source values and must be access controlled.
+- Olist commerce files were staged and retried in isolated test transactions, not the application database. The backend suite was run against the isolated test database; it does not demonstrate local administrator permissions or application staging.
+- Application migrations through `0005` were applied; `0006` was not. The application database has no users and no registered Olist source. An administrator must first be bootstrapped interactively before the audited ingestion API can register and stage data.
+- The marketing funnel candidate describes seller leads, not demonstrated store advertising metrics. No inventory, campaign or support source has been selected; insufficient source data remains unavailable, with controlled simulation planned in Phase 6.
 
 ## Outstanding acceptance work
 
-- Olist's downloadable archive was inspected read-only; its observed schema and quality caveats are in `data/manifests/MAPPING_EXAMPLE_OLIST.md`. Complete the license, intended-use and privacy review before selecting it; review other candidate domains separately.
-- Document source-specific field and key mappings based on inspected data and evidence. The Olist candidate note is not an approved mapping.
-- Completed batches verify artifact hashes on retry. An orphaned batch from a rolled-back transaction can be recovered only when all artifacts exactly match regenerated output from checksum-verified raw data and the same registered dataset version and mapping/transform versions. Mismatches and older incompatible orphan artifacts remain conflicts for operator review.
-- Verify the complete Phase 4 test and migration path against an isolated PostgreSQL database.
-
-Kaggle's public Olist metadata labels its dataset CC BY-NC-SA 4.0. The restriction on commercial use and privacy review must be resolved before selecting it. Olist values must retain BRL and Brazilian context. The current canonical business schema has INR-specific amount columns and lacks the required per-record provenance links; do not publish Olist to it.
-
-Canonical commerce loading and deterministic analytics are Phase 5; isolated simulation is Phase 6. `app/ingestion/publication.py` currently rejects publication. No real source is claimed selected, licensed, staged or loaded by this document.
+1. Bootstrap an ADMIN and register the reviewed manifest through the authorized ingestion API; stage the four source files and verify batch IDs, retries, checksums and quarantine under the application configuration. Verify local file permissions before placing pseudonymous data in staging.
+2. Complete other-domain candidate discovery and selection with actual source/license/privacy/schema evidence, or record defensible unavailability without fabricating source data.
+3. Finish mapping review and Phase 4 acceptance verification; candidate field notes are not approved entity relationships. Prevent unsupported joins and preserve Brazil/BRL and source time semantics.
+4. Canonical publication and deterministic analytics are Phase 5; controlled simulation is Phase 6. The existing `publication.py` rejects publication. The current canonical schema is not suitable for Olist and must be corrected before loading historical data.

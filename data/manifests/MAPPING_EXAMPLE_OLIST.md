@@ -1,10 +1,10 @@
 # Olist mapping candidates — not approved
 
-The Olist dataset is a Brazilian historical source. These are **candidate relationships**, not approved mappings; rights, privacy and the source dictionary must be reviewed before use. No Olist source version is registered or loaded by this document.
+The Olist dataset is a Brazilian historical source. The four prepared commerce files have a restricted non-commercial staging selection documented in `olist_commerce/SOURCE_REVIEW.md`. These are **candidate relationships**, not approved canonical mappings. This document does not register or load a source version.
 
 ## Inspection of downloaded archive
 
-A read-only inspection of the Kaggle download found nine CSV files. Archive SHA-256: `967e41e04fc306fe604e2a693f488995a8b41e5047418f8a5c8e4abd6deca784`. The archive was downloaded for inspection only and is not committed or selected for use.
+A read-only inspection of the Kaggle download found nine CSV files. Archive SHA-256: `967e41e04fc306fe604e2a693f488995a8b41e5047418f8a5c8e4abd6deca784`. The archive is not committed; only four extracted files are selected for restricted staging.
 
 | File | Rows | Observed candidate key / issues |
 | --- | ---: | --- |
@@ -48,4 +48,4 @@ All four candidate keys had zero missing and duplicate values in the inspected v
 
 Historical amounts must remain **BRL** with an explicit currency and historical provenance. Never copy BRL amounts into `total_amount_inr` or `price_inr`. Do not fabricate customer email addresses or pretend that Brazilian customers are the fictional Indian business's real customers. The current canonical schema does not meet these requirements and **must not be used for Olist publication** without a compliant migration and reviewed mappings.
 
-Raw files, once obtained under suitable terms, must remain unchanged and be recorded with per-file checksums. Dataset selection requires a reviewed source manifest, licensing and privacy review; identity mappings require documented evidence. Canonical transformation and loading are Phase 5 work and are not implemented by this document.
+The selected raw files must remain unchanged and are recorded with per-file checksums. The selection is limited to restricted staging; identity mappings still require documented evidence and administrative review. Canonical transformation and loading are Phase 5 work and are not implemented by this document.
