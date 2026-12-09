@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -16,17 +16,20 @@ from app.database.models.audit_event import AuditEvent
 from app.database.models.ingestion import (
     DataQualityIssue,
     DatasetSource,
+    DatasetVersion,
     IngestionBatch,
 )
 from app.database.models.user import User
 from app.database.session import get_session
 from app.dependencies import AuthenticatedUser, require_permission
 from app.ingestion.catalog import DatasetSelection
+from app.ingestion.paths import ingestion_directories
 from app.ingestion.repository import (
     DatasetVersionConflict,
     create_source,
     register_version,
 )
+from app.ingestion.staging_service import StagingBatchConflict, stage_registered_csv
 
 router = APIRouter(prefix="/api/v1/ingestion", tags=["ingestion"])
 Admin = Annotated[
@@ -39,6 +42,26 @@ class RegisterSourceRequest(BaseModel):
 
     source_id: UUID | None = None
     selection: DatasetSelection
+
+
+class StageBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    batch_id: UUID
+    dataset_version_id: UUID
+    file_name: str = Field(min_length=1, max_length=1000)
+    required_columns: tuple[str, ...] = Field(max_length=200)
+    key_columns: tuple[str, ...] = Field(min_length=1, max_length=200)
+    mapping_version: str = Field(min_length=1, max_length=100)
+    transform_version: str = Field(min_length=1, max_length=100)
+
+
+class StageBatchResponse(BaseModel):
+    batch_id: UUID
+    status: str
+    rows_read: int
+    rows_accepted: int
+    rows_rejected: int
 
 
 class RegisteredSource(BaseModel):
@@ -146,6 +169,68 @@ def register_source(
             409, "CONFLICT", "Dataset version conflicts with existing metadata."
         ) from None
     except (ConfigurationError, SQLAlchemyError):
+        raise ApiError(
+            503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."
+        ) from None
+
+
+@router.post("/batches", response_model=StageBatchResponse)
+def start_batch(
+    body: StageBatchRequest, request: Request, admin: Admin
+) -> StageBatchResponse:
+    """Stage a registered CSV; this does not publish canonical business data."""
+    try:
+        with get_session() as session:
+            _check_admin(session, admin)
+            version = session.get(DatasetVersion, body.dataset_version_id)
+            if version is None:
+                raise ApiError(404, "RESOURCE_NOT_FOUND", "Dataset version not found.")
+            source = session.get(DatasetSource, version.source_id)
+            if source is None:
+                raise ApiError(404, "RESOURCE_NOT_FOUND", "Dataset source not found.")
+            raw_dir, staging_dir = ingestion_directories(
+                source.name, version.version_label
+            )
+            existing = session.get(IngestionBatch, body.batch_id)
+            batch = stage_registered_csv(
+                session,
+                batch_id=body.batch_id,
+                dataset_version_id=body.dataset_version_id,
+                raw_version_dir=raw_dir,
+                staging_root=staging_dir,
+                file_name=body.file_name,
+                required_columns=body.required_columns,
+                key_columns=body.key_columns,
+                mapping_version=body.mapping_version,
+                transform_version=body.transform_version,
+            )
+            if existing is None:
+                session.add(
+                    AuditEvent(
+                        actor_id=admin.id,
+                        action="INGESTION_BATCH_STAGED",
+                        resource_type="INGESTION_BATCH",
+                        resource_id=batch.id,
+                        request_id=request.state.request_id,
+                        after_data={"status": batch.status},
+                    )
+                )
+            result = StageBatchResponse(
+                batch_id=batch.id,
+                status=batch.status,
+                rows_read=batch.rows_read,
+                rows_accepted=batch.rows_accepted,
+                rows_rejected=batch.rows_rejected,
+            )
+            session.commit()
+            return result
+    except StagingBatchConflict:
+        raise ApiError(
+            409, "IDEMPOTENCY_CONFLICT", "Batch conflicts with an existing request."
+        ) from None
+    except ValueError:
+        raise ApiError(422, "VALIDATION_ERROR", "The batch cannot be staged.") from None
+    except (ConfigurationError, SQLAlchemyError, OSError):
         raise ApiError(
             503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."
         ) from None
