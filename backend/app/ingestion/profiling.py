@@ -10,7 +10,7 @@ import io
 import json
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -54,6 +54,15 @@ def _observed_type(value: str) -> str:
     return "integer" if number == number.to_integral_value() else "decimal"
 
 
+def _source_calendar_date(value: str) -> date:
+    """Parse ISO values as source calendar dates, without timezone conversion."""
+    if len(value) == 10:
+        return date.fromisoformat(value)
+    if len(value) < 19 or value[10] not in ("T", " "):
+        raise ValueError("Expected an ISO date or timestamp")
+    return datetime.fromisoformat(value).date()
+
+
 def profile_csv(
     manifest: DatasetSourceManifest,
     raw_version_dir: Path,
@@ -63,7 +72,7 @@ def profile_csv(
     date_columns: tuple[str, ...] = (),
     max_rows: int = 1_000_000,
 ) -> CsvProfile:
-    """Profile a UTF-8 CSV; date ranges are limited to explicit ISO date columns.
+    """Profile a UTF-8 CSV; date ranges use source calendar dates.
 
     Duplicate key counts include every occurrence after the first. Empty strings
     are considered null. Files with invalid row widths fail instead of being
@@ -137,7 +146,7 @@ def profile_csv(
                         if not value:
                             continue
                         try:
-                            parsed = date.fromisoformat(value)
+                            parsed = _source_calendar_date(value)
                         except ValueError:
                             bounds[2] = int(bounds[2] or 0) + 1
                             continue

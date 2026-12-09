@@ -49,6 +49,26 @@ def test_profile_reports_aggregates_and_preserves_raw_data(tmp_path):
     assert path.read_bytes() == content
 
 
+def test_profile_timestamps_preserves_source_calendar_date(tmp_path):
+    content = (
+        b"id,observed\n"
+        b"1,2018-01-01 23:30:00\n"
+        b"2,2018-01-02T00:30:00+14:00\n"
+        b"3,2018-01-03T25:00:00\n"
+        b"4,2018-01-04\n"
+    )
+    path = tmp_path / "data.csv"
+    path.write_bytes(content)
+    profile = profile_csv(
+        make_manifest(content), tmp_path, "data.csv", date_columns=("observed",)
+    )
+    column = next(item for item in profile.columns if item.name == "observed")
+    assert column.date_min == date(2018, 1, 1)
+    assert column.date_max == date(2018, 1, 4)
+    assert column.invalid_date_count == 1
+    assert path.read_bytes() == content
+
+
 def test_profile_rejects_checksum_mismatch_and_bad_width(tmp_path):
     content = b"id,value\n1,ok\n"
     path = tmp_path / "data.csv"
