@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.auth import router as auth_router
 from app.api.v1.ingestion import router as ingestion_router
+from app.api.v1.ingestion_mappings import router as ingestion_mappings_router
 from app.api.v1.users import router as users_router
 from app.config import ConfigurationError
 from app.core.exceptions import ApiError
@@ -19,6 +20,7 @@ from app.database.session import get_engine
 app = FastAPI(title="AI E-commerce Operations Brain")
 app.include_router(auth_router)
 app.include_router(ingestion_router)
+app.include_router(ingestion_mappings_router)
 app.include_router(users_router)
 
 
