@@ -69,6 +69,25 @@ def test_profile_timestamps_preserves_source_calendar_date(tmp_path):
     assert path.read_bytes() == content
 
 
+def test_category_profiling_is_opt_in_and_bounded(tmp_path):
+    content = b"id,status\n1,delivered\n2,cancelled\n3,delivered\n4,\n"
+    (tmp_path / "data.csv").write_bytes(content)
+    manifest = make_manifest(content)
+    ordinary = profile_csv(manifest, tmp_path, "data.csv")
+    assert all(column.category_counts is None for column in ordinary.columns)
+    profile = profile_csv(manifest, tmp_path, "data.csv", category_columns=("status",))
+    status = next(column for column in profile.columns if column.name == "status")
+    assert status.category_counts == {"delivered": 2, "cancelled": 1}
+    assert status.null_count == 1
+
+    many = b"status\n" + b"".join(f"value-{i}\n".encode() for i in range(101))
+    (tmp_path / "data.csv").write_bytes(many)
+    with pytest.raises(ProfilingError, match="safe profile limits"):
+        profile_csv(
+            make_manifest(many), tmp_path, "data.csv", category_columns=("status",)
+        )
+
+
 def test_profile_rejects_checksum_mismatch_and_bad_width(tmp_path):
     content = b"id,value\n1,ok\n"
     path = tmp_path / "data.csv"

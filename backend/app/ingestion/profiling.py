@@ -30,6 +30,7 @@ class ColumnProfile:
     date_min: date | None = None
     date_max: date | None = None
     invalid_date_count: int = 0
+    category_counts: dict[str, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,13 +71,15 @@ def profile_csv(
     *,
     key_columns: tuple[str, ...] = (),
     date_columns: tuple[str, ...] = (),
+    category_columns: tuple[str, ...] = (),
     max_rows: int = 1_000_000,
 ) -> CsvProfile:
     """Profile a UTF-8 CSV; date ranges use source calendar dates.
 
     Duplicate key counts include every occurrence after the first. Empty strings
     are considered null. Files with invalid row widths fail instead of being
-    silently normalized. The row limit bounds memory used by duplicate tracking.
+    silently normalized. Category values are included only for explicitly selected,
+    non-sensitive columns. The row limit bounds memory used by duplicate tracking.
     """
     if max_rows < 1:
         raise ProfilingError("max_rows must be positive")
@@ -87,8 +90,9 @@ def profile_csv(
     path = _resolve_file(root, file_name)
     if path is None:
         raise ProfilingError("Invalid source path")
-    if len(set(key_columns)) != len(key_columns) or len(set(date_columns)) != len(
-        date_columns
+    if any(
+        len(set(columns)) != len(columns)
+        for columns in (key_columns, date_columns, category_columns)
     ):
         raise ProfilingError("Column selections must not contain duplicates")
 
@@ -106,12 +110,18 @@ def profile_csv(
                 if len(set(header)) != len(header):
                     raise ProfilingError("CSV column names must be unique")
                 positions = {name: index for index, name in enumerate(header)}
-                if not set(key_columns + date_columns) <= positions.keys():
+                if (
+                    not set(key_columns + date_columns + category_columns)
+                    <= positions.keys()
+                ):
                     raise ProfilingError("Selected columns are absent from the CSV")
                 nulls = [0] * len(header)
                 types = [Counter() for _ in header]
                 dates: dict[str, list[date | int | None]] = {
                     name: [None, None, 0] for name in date_columns
+                }
+                categories: dict[str, Counter[str]] = {
+                    name: Counter() for name in category_columns
                 }
                 seen: set[bytes] = set()
                 duplicate_keys = 0
@@ -128,6 +138,16 @@ def profile_csv(
                             nulls[index] += 1
                         else:
                             types[index][_observed_type(value)] += 1
+                    for name, counts in categories.items():
+                        value = row[positions[name]]
+                        if value:
+                            if len(value) > 100 or (
+                                value not in counts and len(counts) >= 100
+                            ):
+                                raise ProfilingError(
+                                    "Category values exceed safe profile limits"
+                                )
+                            counts[value] += 1
                     if key_columns:
                         key = [row[positions[name]] for name in key_columns]
                         if any(value == "" for value in key):
@@ -175,6 +195,7 @@ def profile_csv(
             date_min=dates[name][0] if name in dates else None,
             date_max=dates[name][1] if name in dates else None,
             invalid_date_count=int(dates[name][2]) if name in dates else 0,
+            category_counts=dict(categories[name]) if name in categories else None,
         )
         for index, name in enumerate(header)
     )

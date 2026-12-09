@@ -22,7 +22,9 @@ These are observations, not proof of primary/foreign-key semantics. The standard
 
 The checksum-verified orders CSV was also profiled by the application: 99,441 rows, zero missing or duplicate `order_id` values, and purchase timestamps spanning source calendar dates **2016-09-04 through 2018-10-17**, with zero invalid nonempty values. Header fingerprint: `0465189e63781c13c92d37ae90ec9354a57c3e5338b338660fc20f6b8285d3ce`. These are dates as written in the file, not UTC coverage: the source timestamps are naive and their timezone requires review before conversion.
 
-Kaggle source: https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce. Its public metadata identifies the license as CC BY-NC-SA 4.0 and describes anonymized real commerce data from 2016–2018. Confirm the license terms and suitability for the intended use, and inspect review text for personal data before selection.
+Observed order status counts: `delivered` 96,478; `shipped` 1,107; `canceled` 625; `unavailable` 609; `invoiced` 314; `processing` 301; `created` 5; `approved` 2. These are source labels, not approved canonical status mappings. In particular, do not silently map `unavailable` or `invoiced` to an unrelated canonical state.
+
+Kaggle source: https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce. Its public metadata identifies the license as CC BY-NC-SA 4.0 and describes anonymized real commerce data from 2016–2018. The project owner confirmed non-commercial use; attribution and applicable share-alike terms still apply. Assess the relevant source terms and privacy controls before selection or distribution; free-text reviews remain excluded pending review.
 
 | Candidate source identity | Candidate mapping | Review needed |
 | --- | --- | --- |
