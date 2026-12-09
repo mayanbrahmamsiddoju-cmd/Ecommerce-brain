@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, pool
 from alembic import context
 from app.config import database_url
 from app.database.base import Base
-from app.database.models import refresh_token, user  # noqa: F401
+from app.database.models import audit_event, refresh_token, user  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

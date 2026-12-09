@@ -2,12 +2,14 @@ from time import perf_counter
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.auth import router as auth_router
+from app.api.v1.users import router as users_router
 from app.config import ConfigurationError
 from app.core.exceptions import ApiError
 from app.core.logging import log_request
@@ -15,6 +17,7 @@ from app.database.session import get_engine
 
 app = FastAPI(title="AI E-commerce Operations Brain")
 app.include_router(auth_router)
+app.include_router(users_router)
 
 
 @app.exception_handler(ApiError)
@@ -30,6 +33,23 @@ async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
             }
         },
         headers={"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "The request could not be processed.",
+                "details": [],
+                "request_id": request.state.request_id,
+            }
+        },
     )
 
 

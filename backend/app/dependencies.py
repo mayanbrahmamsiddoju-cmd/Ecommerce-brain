@@ -9,7 +9,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import ConfigurationError
 from app.core.exceptions import ApiError
 from app.core.permissions import Permission, Principal, Role, has_permission
-from app.core.security import InvalidAccessToken, access_token_settings, decode_access_token
+from app.core.security import (
+    InvalidAccessToken,
+    access_token_settings,
+    decode_access_token,
+)
 from app.database.models.user import User
 from app.database.session import get_session
 
@@ -34,7 +38,9 @@ def current_user(
         with get_session() as session:
             user = session.get(User, user_id)
             if user is None or not user.is_active:
-                raise ApiError(401, "AUTHENTICATION_REQUIRED", "Authentication is required.")
+                raise ApiError(
+                    401, "AUTHENTICATION_REQUIRED", "Authentication is required."
+                )
             return AuthenticatedUser(
                 id=user.id,
                 email=user.email,
@@ -42,13 +48,19 @@ def current_user(
                 role=Role(user.role),
             )
     except InvalidAccessToken:
-        raise ApiError(401, "AUTHENTICATION_REQUIRED", "Authentication is required.") from None
+        raise ApiError(
+            401, "AUTHENTICATION_REQUIRED", "Authentication is required."
+        ) from None
     except (ConfigurationError, SQLAlchemyError):
-        raise ApiError(503, "DEPENDENCY_UNAVAILABLE", "The service is not ready.") from None
+        raise ApiError(
+            503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."
+        ) from None
 
 
 def require_permission(permission: Permission):
-    def check(user: Annotated[AuthenticatedUser, Depends(current_user)]) -> AuthenticatedUser:
+    def check(
+        user: Annotated[AuthenticatedUser, Depends(current_user)],
+    ) -> AuthenticatedUser:
         principal = Principal(user_id=user.id, role=user.role, is_active=True)
         if not has_permission(principal, permission):
             raise ApiError(403, "FORBIDDEN", "This operation is not permitted.")

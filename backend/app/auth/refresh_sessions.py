@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 from app.database.models.refresh_token import RefreshToken
 from app.database.models.user import User
 
-
 _TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 _REFRESH_LIFETIME = timedelta(days=7)
 

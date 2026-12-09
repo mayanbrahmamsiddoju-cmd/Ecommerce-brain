@@ -28,6 +28,7 @@ _DUMMY_PASSWORD_HASH = hash_password("not-a-valid-account-password")
 
 @dataclass(frozen=True, slots=True)
 class AuthenticationTokens:
+    user_id: UUID
     access_token: str = field(repr=False)
     refresh_token: IssuedRefreshToken = field(repr=False)
 
@@ -60,7 +61,9 @@ def authenticate(
         return None
     user.last_login_at = datetime.now(UTC)
     return AuthenticationTokens(
-        access_token=create_access_token(user.id, settings), refresh_token=refresh
+        user_id=user.id,
+        access_token=create_access_token(user.id, settings),
+        refresh_token=refresh,
     )
 
 
@@ -76,6 +79,7 @@ def refresh_authentication(
     return RefreshResult(
         status=RefreshStatus.OK,
         tokens=AuthenticationTokens(
+            user_id=rotation.user_id,
             access_token=create_access_token(rotation.user_id, settings),
             refresh_token=rotation.refresh,
         ),

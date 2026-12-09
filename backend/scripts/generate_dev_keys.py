@@ -1,12 +1,11 @@
 """Generate a local RS256 key pair; never use these keys in production."""
 
-from pathlib import Path
 import os
 import sys
+from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-
 
 KEYS_DIR = Path(__file__).resolve().parents[1] / "keys"
 
