@@ -88,6 +88,25 @@ def test_category_profiling_is_opt_in_and_bounded(tmp_path):
         )
 
 
+def test_profile_treats_whitespace_only_values_as_missing(tmp_path):
+    content = b"id,day,status\n , , \n1,2024-01-01,delivered\n"
+    (tmp_path / "data.csv").write_bytes(content)
+    profile = profile_csv(
+        make_manifest(content),
+        tmp_path,
+        "data.csv",
+        key_columns=("id",),
+        date_columns=("day",),
+        category_columns=("status",),
+    )
+    columns = {column.name: column for column in profile.columns}
+    assert profile.missing_key_count == 1
+    assert all(column.null_count == 1 for column in columns.values())
+    assert columns["day"].invalid_date_count == 0
+    assert columns["status"].category_counts == {"delivered": 1}
+    assert (tmp_path / "data.csv").read_bytes() == content
+
+
 def test_profile_rejects_checksum_mismatch_and_bad_width(tmp_path):
     content = b"id,value\n1,ok\n"
     path = tmp_path / "data.csv"

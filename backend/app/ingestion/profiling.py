@@ -76,8 +76,9 @@ def profile_csv(
 ) -> CsvProfile:
     """Profile a UTF-8 CSV; date ranges use source calendar dates.
 
-    Duplicate key counts include every occurrence after the first. Empty strings
-    are considered null. Files with invalid row widths fail instead of being
+    Duplicate key counts include every occurrence after the first. Empty and
+    whitespace-only values are considered null, matching staging validation.
+    Files with invalid row widths fail instead of being
     silently normalized. Category values are included only for explicitly selected,
     non-sensitive columns. The row limit bounds memory used by duplicate tracking.
     """
@@ -134,13 +135,13 @@ def profile_csv(
                     if len(row) != len(header):
                         raise ProfilingError("CSV contains a row with an invalid width")
                     for index, value in enumerate(row):
-                        if value == "":
+                        if not value.strip():
                             nulls[index] += 1
                         else:
                             types[index][_observed_type(value)] += 1
                     for name, counts in categories.items():
                         value = row[positions[name]]
-                        if value:
+                        if value.strip():
                             if len(value) > 100 or (
                                 value not in counts and len(counts) >= 100
                             ):
@@ -150,7 +151,7 @@ def profile_csv(
                             counts[value] += 1
                     if key_columns:
                         key = [row[positions[name]] for name in key_columns]
-                        if any(value == "" for value in key):
+                        if any(not value.strip() for value in key):
                             missing_keys += 1
                         else:
                             encoded = json.dumps(
@@ -163,7 +164,7 @@ def profile_csv(
                                 seen.add(digest)
                     for name, bounds in dates.items():
                         value = row[positions[name]]
-                        if not value:
+                        if not value.strip():
                             continue
                         try:
                             parsed = _source_calendar_date(value)
