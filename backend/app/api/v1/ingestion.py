@@ -22,7 +22,7 @@ from app.database.models.ingestion import (
 from app.database.models.user import User
 from app.database.session import get_session
 from app.dependencies import AuthenticatedUser, require_permission
-from app.ingestion.catalog import DatasetSelection
+from app.ingestion.catalog import DatasetSelection, update_version_review
 from app.ingestion.paths import ingestion_directories
 from app.ingestion.repository import (
     DatasetVersionConflict,
@@ -134,10 +134,11 @@ def register_source(
                     )
             version = register_version(session, source.id, manifest)
             # A selection applies only to the exact immutable version reviewed.
-            review = {
-                **body.selection.model_dump(mode="json", exclude={"manifest"}),
-                "dataset_version_id": str(version.id),
-            }
+            review = update_version_review(
+                source.selection_review,
+                str(version.id),
+                body.selection.model_dump(mode="json", exclude={"manifest"}),
+            )
             if source.selection_review != review:
                 session.add(
                     AuditEvent(

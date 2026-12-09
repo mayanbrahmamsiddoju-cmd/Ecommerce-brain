@@ -23,7 +23,7 @@ from app.database.models.ingestion import (
     DatasetVersion,
     IngestionBatch,
 )
-from app.ingestion.catalog import DatasetSelection, SelectionStatus
+from app.ingestion.catalog import DatasetSelection, SelectionStatus, review_for_version
 from app.ingestion.pipeline import BatchStatus
 from app.ingestion.staging import StagingError, StagingResult, stage_csv
 
@@ -90,9 +90,8 @@ def stage_registered_csv(
     )
     if source is None:
         raise ValueError("Dataset source not found")
-    review = dict(source.selection_review)
-    reviewed_version = review.pop("dataset_version_id", None)
-    if reviewed_version != str(version.id):
+    review = review_for_version(source.selection_review, str(version.id))
+    if review is None:
         raise ValueError("Dataset version requires its own review")
     selection = DatasetSelection.model_validate(
         {**review, "manifest": version.file_manifest}

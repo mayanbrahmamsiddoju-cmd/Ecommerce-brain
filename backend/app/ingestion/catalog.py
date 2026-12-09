@@ -13,6 +13,32 @@ class SelectionStatus(StrEnum):
     DECLINED = "DECLINED"
 
 
+def review_for_version(review: dict, version_id: str) -> dict | None:
+    """Return only the decision bound to the requested immutable version."""
+    versions = review.get("versions")
+    if isinstance(versions, dict) and isinstance(versions.get(version_id), dict):
+        return versions[version_id]
+    if review.get("dataset_version_id") == version_id:
+        return {
+            k: v
+            for k, v in review.items()
+            if k not in ("dataset_version_id", "versions")
+        }
+    return None
+
+
+def update_version_review(current: dict, version_id: str, decision: dict) -> dict:
+    """Retain decisions for other versions and migrate a bound legacy decision."""
+    versions = dict(current.get("versions", {}))
+    previous_id = current.get("dataset_version_id")
+    if isinstance(previous_id, str) and previous_id not in versions:
+        previous = review_for_version(current, previous_id)
+        if previous is not None:
+            versions[previous_id] = previous
+    versions[version_id] = decision
+    return {**decision, "dataset_version_id": version_id, "versions": versions}
+
+
 class DatasetSelection(BaseModel):
     """A documented selection decision, separate from source integrity checks."""
 
