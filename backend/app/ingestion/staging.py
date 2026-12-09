@@ -11,6 +11,7 @@ from uuid import UUID
 
 from app.ingestion.catalog import DatasetSelection, SelectionStatus
 from app.ingestion.raw_verification import _resolve_file
+from app.ingestion.validation import valid_iso_timestamps, valid_nonnegative_decimals
 
 
 class StagingError(ValueError):
@@ -38,6 +39,8 @@ def stage_csv(
     mapping_version: str,
     transform_version: str,
     dataset_version_id: UUID,
+    nonnegative_decimal_columns: tuple[str, ...] = (),
+    timestamp_columns: tuple[str, ...] = (),
     max_bytes: int = 256 * 1024 * 1024,
     max_rows: int = 1_000_000,
 ) -> StagingResult:
@@ -54,6 +57,10 @@ def stage_csv(
         raise StagingError("Unique source key columns must be specified")
     if len(set(required_columns)) != len(required_columns):
         raise StagingError("Required columns must be unique")
+    if len(set(nonnegative_decimal_columns)) != len(nonnegative_decimal_columns):
+        raise StagingError("Decimal columns must be unique")
+    if len(set(timestamp_columns)) != len(timestamp_columns):
+        raise StagingError("Timestamp columns must be unique")
     if max_bytes < 1 or max_rows < 1:
         raise StagingError("Staging limits must be positive")
 
@@ -90,7 +97,13 @@ def stage_csv(
                 raise StagingError("Source checksum does not match the manifest")
 
             rows_read, accepted, rejected = _write_rows(
-                snapshot, work, required_columns, key_columns, max_rows
+                snapshot,
+                work,
+                required_columns,
+                key_columns,
+                max_rows,
+                nonnegative_decimal_columns,
+                timestamp_columns,
             )
             snapshot.unlink()
             metadata = {
@@ -108,6 +121,10 @@ def stage_csv(
                 "rows_accepted": accepted,
                 "rows_rejected": rejected,
             }
+            if nonnegative_decimal_columns:
+                metadata["nonnegative_decimal_columns"] = nonnegative_decimal_columns
+            if timestamp_columns:
+                metadata["timestamp_columns"] = timestamp_columns
             (work / "manifest.json").write_text(
                 json.dumps(metadata, ensure_ascii=False, sort_keys=True),
                 encoding="utf-8",
@@ -128,6 +145,8 @@ def _write_rows(
     required_columns: tuple[str, ...],
     key_columns: tuple[str, ...],
     max_rows: int,
+    nonnegative_decimal_columns: tuple[str, ...],
+    timestamp_columns: tuple[str, ...],
 ) -> tuple[int, int, int]:
     seen: set[bytes] = set()
     rows_read = accepted = rejected = 0
@@ -145,7 +164,12 @@ def _write_rows(
             raise StagingError("CSV requires nonempty column names")
         if len(set(header)) != len(header):
             raise StagingError("CSV column names must be unique")
-        if not set(required_columns + key_columns).issubset(header):
+        if not set(
+            required_columns
+            + key_columns
+            + nonnegative_decimal_columns
+            + timestamp_columns
+        ).issubset(header):
             raise StagingError("Required or key columns are absent from the CSV")
         positions = {name: index for index, name in enumerate(header)}
         for row in reader:
@@ -159,6 +183,12 @@ def _write_rows(
                 reason = "MISSING_REQUIRED_VALUE"
             elif any(not row[positions[name]].strip() for name in key_columns):
                 reason = "MISSING_SOURCE_KEY"
+            elif not valid_nonnegative_decimals(
+                row, positions, nonnegative_decimal_columns
+            ):
+                reason = "INVALID_NONNEGATIVE_DECIMAL"
+            elif not valid_iso_timestamps(row, positions, timestamp_columns):
+                reason = "INVALID_TIMESTAMP"
             else:
                 key = [row[positions[name]] for name in key_columns]
                 encoded = json.dumps(key, ensure_ascii=False, separators=(",", ":"))
@@ -177,4 +207,4 @@ def _write_rows(
                 record["reason"] = reason
                 destination = quarantine
             destination.write(json.dumps(record, ensure_ascii=False) + "\n")
-    return rows_read, accepted, rejected
+        return rows_read, accepted, rejected

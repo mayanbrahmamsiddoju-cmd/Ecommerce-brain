@@ -194,6 +194,32 @@ def test_batch_staging_api(monkeypatch, tmp_path):
                 "MISSING_REQUIRED_VALUE",
             }
             assert (source_dir / "data.csv").read_bytes() == contents
+            decimal_id = uuid4()
+            decimal_body = {
+                **body,
+                "batch_id": str(decimal_id),
+                "nonnegative_decimal_columns": ["value"],
+            }
+            decimal_result = await client.post(url, headers=admin, json=decimal_body)
+            assert decimal_result.status_code == 200, decimal_result.text
+            assert decimal_result.json()["rows_rejected"] == 3
+            decimal_issues = await client.get(
+                f"{url}/{decimal_id}/issues", headers=admin
+            )
+            assert [item["rule_code"] for item in decimal_issues.json()["items"]].count(
+                "INVALID_NONNEGATIVE_DECIMAL"
+            ) == 2
+            assert (
+                await client.post(url, headers=admin, json=decimal_body)
+            ).json() == decimal_result.json()
+            assert (
+                await client.post(
+                    url,
+                    headers=admin,
+                    json={**decimal_body, "nonnegative_decimal_columns": []},
+                )
+            ).status_code == 409
+            assert (source_dir / "data.csv").read_bytes() == contents
             artifact = (
                 tmp_path / "staging" / source_name / str(batch_id) / "staged.jsonl"
             )

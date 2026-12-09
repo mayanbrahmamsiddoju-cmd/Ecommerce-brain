@@ -67,6 +67,8 @@ def stage_registered_csv(
     key_columns: tuple[str, ...],
     mapping_version: str,
     transform_version: str,
+    nonnegative_decimal_columns: tuple[str, ...] = (),
+    timestamp_columns: tuple[str, ...] = (),
 ) -> IngestionBatch:
     """Stage one registered CSV and persist its batch and quality issues.
 
@@ -105,6 +107,10 @@ def stage_registered_csv(
         "required_columns": list(required_columns),
         "key_columns": list(key_columns),
     }
+    if nonnegative_decimal_columns:
+        request["nonnegative_decimal_columns"] = list(nonnegative_decimal_columns)
+    if timestamp_columns:
+        request["timestamp_columns"] = list(timestamp_columns)
     existing = session.get(IngestionBatch, batch_id)
     if existing is not None:
         if (
@@ -161,6 +167,8 @@ def stage_registered_csv(
             "mapping_version": mapping_version,
             "transform_version": transform_version,
             "dataset_version_id": dataset_version_id,
+            "nonnegative_decimal_columns": nonnegative_decimal_columns,
+            "timestamp_columns": timestamp_columns,
         }
         if orphan_exists:
             original_hashes = _artifact_hashes(staging_root, batch_id)

@@ -52,6 +52,8 @@ class StageBatchRequest(BaseModel):
     file_name: str = Field(min_length=1, max_length=1000)
     required_columns: tuple[str, ...] = Field(max_length=200)
     key_columns: tuple[str, ...] = Field(min_length=1, max_length=200)
+    nonnegative_decimal_columns: tuple[str, ...] = Field(default=(), max_length=200)
+    timestamp_columns: tuple[str, ...] = Field(default=(), max_length=200)
     mapping_version: str = Field(min_length=1, max_length=100)
     transform_version: str = Field(min_length=1, max_length=100)
 
@@ -206,6 +208,8 @@ def start_batch(
                 file_name=body.file_name,
                 required_columns=body.required_columns,
                 key_columns=body.key_columns,
+                nonnegative_decimal_columns=body.nonnegative_decimal_columns,
+                timestamp_columns=body.timestamp_columns,
                 mapping_version=body.mapping_version,
                 transform_version=body.transform_version,
             )
