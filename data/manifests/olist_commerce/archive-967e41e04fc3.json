@@ -1,0 +1,47 @@
+{
+  "manifest": {
+    "source_name": "olist_commerce",
+    "publisher": "Olist",
+    "source_url": "https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce",
+    "license_id": "CC BY-NC-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+    "attribution_text": "Brazilian E-Commerce Public Dataset by Olist, via Kaggle",
+    "usage_restrictions": "Non-commercial use; attribution and applicable share-alike terms. Confirm source terms and privacy controls before selection or distribution.",
+    "retrieved_at": "2026-12-09T16:07:42.223383Z",
+    "source_version": "archive-967e41e04fc3",
+    "files": [
+      {
+        "path": "olist_orders_dataset.csv",
+        "sha256": "8df58ef3d2d7e9944010f7beecd9b75367f5588ec6e3c91cec19ae3345ef9ecf"
+      },
+      {
+        "path": "olist_order_items_dataset.csv",
+        "sha256": "0bc4d068c4fe38cbb01bd90e8746e3c613fe7b4baef75fab7b0e329701c3e279"
+      },
+      {
+        "path": "olist_order_payments_dataset.csv",
+        "sha256": "4f713964f2815dbbaa40b9488268c55aac3627bfce5aa96cf58d1f3616de3cc0"
+      },
+      {
+        "path": "olist_products_dataset.csv",
+        "sha256": "3e6569628a17fbc75fd206ee357b59e20364b9afa90f5b6cd5b4d624c58aa9cc"
+      }
+    ],
+    "geography": "Brazil",
+    "currency": "BRL",
+    "date_coverage": null,
+    "schema_fingerprint": null
+  },
+  "domain": "sales",
+  "status": "PENDING_REVIEW",
+  "license_reviewed": false,
+  "privacy_reviewed": false,
+  "rationale": null,
+  "known_limitations": [
+    "Source timestamps are naive; timezone semantics need review.",
+    "Order identifiers and customer identifiers are pseudonymous, not anonymous guarantees.",
+    "Reviews, geolocation, customer and seller files excluded pending review.",
+    "No canonical mapping or publication is approved."
+  ],
+  "mapping_status": "PENDING_REVIEW"
+}
