@@ -8,7 +8,9 @@ from app.main import app
 def test_health_endpoint_reports_process_status() -> None:
     async def request_health() -> httpx.Response:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
             return await client.get("/api/v1/health")
 
     response = asyncio.run(request_health())
