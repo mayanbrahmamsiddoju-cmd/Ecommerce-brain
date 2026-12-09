@@ -193,7 +193,13 @@ def start_batch(
             version = session.get(DatasetVersion, body.dataset_version_id)
             if version is None:
                 raise ApiError(404, "RESOURCE_NOT_FOUND", "Dataset version not found.")
-            source = session.get(DatasetSource, version.source_id)
+            # Serialize the existence check with staging and its audit event.
+            # The staging service takes the same source lock before creating a batch.
+            source = session.scalar(
+                select(DatasetSource)
+                .where(DatasetSource.id == version.source_id)
+                .with_for_update()
+            )
             if source is None:
                 raise ApiError(404, "RESOURCE_NOT_FOUND", "Dataset source not found.")
             raw_dir, staging_dir = ingestion_directories(

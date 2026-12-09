@@ -60,9 +60,12 @@ def test_batch_staging_api(monkeypatch, tmp_path):
     admin_id = uuid4()
     admin_email = f"{admin_id}@example.com"
     analyst_email = f"{uuid4()}@example.com"
+    second_admin_id = uuid4()
+    second_admin_email = f"{second_admin_id}@example.com"
     with Session(engine) as session:
         for user_id, email, role in (
             (admin_id, admin_email, "ADMIN"),
+            (second_admin_id, second_admin_email, "ADMIN"),
             (uuid4(), analyst_email, "ANALYST"),
         ):
             session.add(
@@ -120,6 +123,7 @@ def test_batch_staging_api(monkeypatch, tmp_path):
                 return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
             admin = await login(admin_email)
+            second_admin = await login(second_admin_email)
             analyst = await login(analyst_email)
             source = await client.post(
                 "/api/v1/ingestion/sources",
@@ -171,8 +175,13 @@ def test_batch_staging_api(monkeypatch, tmp_path):
             assert (
                 await client.post(url, headers=analyst, json=body)
             ).status_code == 403
-            result = await client.post(url, headers=admin, json=body)
+            result, concurrent = await asyncio.gather(
+                client.post(url, headers=admin, json=body),
+                client.post(url, headers=second_admin, json=body),
+            )
             assert result.status_code == 200, result.text
+            assert concurrent.status_code == 200, concurrent.text
+            assert concurrent.json() == result.json()
             assert result.json() == {
                 "batch_id": str(batch_id),
                 "status": "QUARANTINED",
@@ -308,7 +317,7 @@ def test_batch_staging_api(monkeypatch, tmp_path):
                 )
             ).all()
             assert len(events) == 1
-            assert events[0].actor_id == admin_id
+            assert events[0].actor_id in {admin_id, second_admin_id}
     finally:
         get_engine().dispose()
         get_engine.cache_clear()
