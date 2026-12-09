@@ -3,6 +3,7 @@
 from getpass import getpass
 from uuid import uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import select, text
 
 from app.api.v1.users import CreateUser
@@ -18,9 +19,15 @@ def main() -> None:
     password = getpass("Password: ")
     if password != getpass("Confirm password: "):
         raise SystemExit("Passwords do not match.")
-    body = CreateUser(
-        email=email, display_name=display_name, password=password, role="ADMIN"
-    )
+    try:
+        body = CreateUser(
+            email=email, display_name=display_name, password=password, role="ADMIN"
+        )
+    except ValidationError:
+        raise SystemExit(
+            "Invalid administrator details. Check the email, display name, and "
+            "password requirements (12–72 characters, at most 72 UTF-8 bytes)."
+        ) from None
     if not body.display_name.strip():
         raise SystemExit("Display name is required.")
     with get_session() as session:
