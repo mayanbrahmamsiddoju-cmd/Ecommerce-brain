@@ -176,6 +176,7 @@ def test_batch_staging_api(monkeypatch, tmp_path):
             assert result.json() == {
                 "batch_id": str(batch_id),
                 "status": "QUARANTINED",
+                "staging_completed": True,
                 "rows_read": 3,
                 "rows_accepted": 1,
                 "rows_rejected": 2,
@@ -291,6 +292,7 @@ def test_batch_staging_api(monkeypatch, tmp_path):
             failed = await client.post(url, headers=admin, json=failed_body)
             assert failed.status_code == 200
             assert failed.json()["status"] == "FAILED"
+            assert failed.json()["staging_completed"] is False
             assert (
                 await client.post(url, headers=admin, json=failed_body)
             ).status_code == 409

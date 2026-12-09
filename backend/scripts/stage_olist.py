@@ -123,12 +123,14 @@ def stage(
                 200,
             )
             print(
-                f"{filename}: {result['status']}; read={result['rows_read']}, "
-                f"accepted={result['rows_accepted']}, rejected={result['rows_rejected']}; "
-                f"batch={batch_id}"
+                f"{filename}: status={result['status']}; "
+                f"staging_completed={result['staging_completed']}; "
+                f"read={result['rows_read']}, accepted={result['rows_accepted']}, "
+                f"rejected={result['rows_rejected']}; batch={batch_id}"
             )
-            if result["status"] == "FAILED":
+            if result["status"] == "FAILED" or not result["staging_completed"]:
                 raise RuntimeError("Staging failed; inspect the batch before retrying.")
+        print("Staging complete; canonical validation and publication remain pending.")
     finally:
         response = client.post(
             "/api/v1/auth/logout",

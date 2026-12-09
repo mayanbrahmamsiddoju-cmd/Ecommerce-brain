@@ -61,6 +61,7 @@ class StageBatchRequest(BaseModel):
 class StageBatchResponse(BaseModel):
     batch_id: UUID
     status: str
+    staging_completed: bool
     rows_read: int
     rows_accepted: int
     rows_rejected: int
@@ -227,6 +228,8 @@ def start_batch(
             result = StageBatchResponse(
                 batch_id=batch.id,
                 status=batch.status,
+                staging_completed=batch.validation_summary.get("staging_completed")
+                is True,
                 rows_read=batch.rows_read,
                 rows_accepted=batch.rows_accepted,
                 rows_rejected=batch.rows_rejected,

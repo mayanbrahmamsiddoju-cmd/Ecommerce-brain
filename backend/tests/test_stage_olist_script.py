@@ -54,6 +54,7 @@ class FakeClient:
             200,
             {
                 "status": "RUNNING",
+                "staging_completed": True,
                 "rows_read": 1,
                 "rows_accepted": 1,
                 "rows_rejected": 0,
@@ -77,6 +78,8 @@ def test_operator_reuses_source_and_batch_ids_without_printing_secrets(capsys):
     assert client.logout_count == 2
     output = capsys.readouterr().out
     assert "private-password" not in output and "access" not in output
+    assert "staging_completed=True" in output
+    assert "canonical validation and publication remain pending" in output
 
 
 def test_rejects_pending_review_before_login():
