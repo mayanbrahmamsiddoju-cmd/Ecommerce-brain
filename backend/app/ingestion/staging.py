@@ -35,6 +35,9 @@ def stage_csv(
     *,
     required_columns: tuple[str, ...],
     key_columns: tuple[str, ...],
+    mapping_version: str,
+    transform_version: str,
+    dataset_version_id: UUID,
     max_bytes: int = 256 * 1024 * 1024,
     max_rows: int = 1_000_000,
 ) -> StagingResult:
@@ -92,18 +95,22 @@ def stage_csv(
             snapshot.unlink()
             metadata = {
                 "batch_id": str(batch_id),
+                "dataset_version_id": str(dataset_version_id),
                 "source_name": manifest.source_name,
                 "source_version": manifest.source_version,
                 "source_file": file_name,
                 "source_sha256": entry.sha256,
                 "required_columns": required_columns,
                 "key_columns": key_columns,
+                "mapping_version": mapping_version,
+                "transform_version": transform_version,
                 "rows_read": rows_read,
                 "rows_accepted": accepted,
                 "rows_rejected": rejected,
             }
             (work / "manifest.json").write_text(
-                json.dumps(metadata, ensure_ascii=False, sort_keys=True), encoding="utf-8"
+                json.dumps(metadata, ensure_ascii=False, sort_keys=True),
+                encoding="utf-8",
             )
             # Rename only complete artifacts; concurrent attempts cannot replace a
             # nonempty completed batch directory on supported local filesystems.
@@ -128,7 +135,9 @@ def _write_rows(
         snapshot.open("rb") as source,
         io.TextIOWrapper(source, encoding="utf-8-sig", newline="") as text,
         (work / "staged.jsonl").open("x", encoding="utf-8", newline="\n") as staged,
-        (work / "quarantine.jsonl").open("x", encoding="utf-8", newline="\n") as quarantine,
+        (work / "quarantine.jsonl").open(
+            "x", encoding="utf-8", newline="\n"
+        ) as quarantine,
     ):
         reader = csv.reader(text, strict=True)
         header = next(reader, None)

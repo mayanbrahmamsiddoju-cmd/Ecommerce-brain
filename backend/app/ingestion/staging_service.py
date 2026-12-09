@@ -1,13 +1,14 @@
 """Connect reviewed dataset versions to CSV staging and batch tracking.
 
 The caller owns the database transaction and must commit both successful and
-failed staging results. Staging writes files outside PostgreSQL; a rollback or
-commit failure can leave a batch directory that requires operator reconciliation.
+failed staging results. A retry can reconcile an orphaned directory by
+regenerating and comparing it against checksum-verified source data.
 No curated business records are published by this module.
 """
 
 import hashlib
 import json
+import tempfile
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,7 +25,7 @@ from app.database.models.ingestion import (
 )
 from app.ingestion.catalog import DatasetSelection, SelectionStatus
 from app.ingestion.pipeline import BatchStatus
-from app.ingestion.staging import StagingError, stage_csv
+from app.ingestion.staging import StagingError, StagingResult, stage_csv
 
 
 class StagingBatchConflict(ValueError):
@@ -121,11 +122,9 @@ def stage_registered_csv(
             return existing
         raise StagingBatchConflict("Batch cannot be resumed; use a new batch ID")
 
-    # A prior transaction may have rolled back after staging was renamed.
-    # Do not claim its ID or overwrite artifacts until an operator reconciles it.
+    # Orphaned output is reconciled only by regenerating it from verified raw data.
     target = staging_root.resolve() / str(batch_id)
-    if target.exists() or target.is_symlink():
-        raise StagingBatchConflict("Untracked staging artifacts require reconciliation")
+    orphan_exists = target.exists() or target.is_symlink()
 
     batch = IngestionBatch(
         id=batch_id,
@@ -143,16 +142,46 @@ def stage_registered_csv(
     session.flush()
 
     try:
-        staged = stage_csv(
-            selection,
-            raw_version_dir,
-            file_name,
-            staging_root,
-            batch_id,
-            required_columns=required_columns,
-            key_columns=key_columns,
-        )
+        options = {
+            "required_columns": required_columns,
+            "key_columns": key_columns,
+            "mapping_version": mapping_version,
+            "transform_version": transform_version,
+            "dataset_version_id": dataset_version_id,
+        }
+        if orphan_exists:
+            original_hashes = _artifact_hashes(staging_root, batch_id)
+            with tempfile.TemporaryDirectory(
+                prefix=".reconcile-", dir=staging_root
+            ) as temp:
+                regenerated = stage_csv(
+                    selection,
+                    raw_version_dir,
+                    file_name,
+                    Path(temp),
+                    batch_id,
+                    **options,
+                )
+                if _artifact_hashes(Path(temp), batch_id) != original_hashes:
+                    raise StagingBatchConflict(
+                        "Untracked staging artifacts do not match source"
+                    )
+                staged = StagingResult(
+                    batch_id,
+                    target,
+                    regenerated.rows_read,
+                    regenerated.rows_accepted,
+                    regenerated.rows_rejected,
+                )
+        else:
+            staged = stage_csv(
+                selection, raw_version_dir, file_name, staging_root, batch_id, **options
+            )
     except StagingError:
+        if orphan_exists:
+            raise StagingBatchConflict(
+                "Untracked staging artifacts cannot be verified"
+            ) from None
         # Record only a safe category; paths and source contents are not logged.
         batch.status = BatchStatus.FAILED.value
         batch.completed_at = datetime.now(UTC)

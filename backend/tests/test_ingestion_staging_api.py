@@ -16,6 +16,7 @@ from app.database.models.ingestion import IngestionBatch
 from app.database.models.user import User
 from app.database.session import get_engine
 from app.ingestion.paths import ingestion_directories
+from app.ingestion.staging_service import stage_registered_csv
 from app.main import app
 
 
@@ -174,6 +175,39 @@ def test_batch_staging_api(monkeypatch, tmp_path):
             assert (await client.post(url, headers=admin, json=body)).status_code == 200
             artifact.unlink()
             assert (await client.post(url, headers=admin, json=body)).status_code == 409
+            recovered_id = uuid4()
+            from uuid import UUID
+
+            with Session(engine) as session:
+                staged = stage_registered_csv(
+                    session,
+                    batch_id=recovered_id,
+                    dataset_version_id=UUID(source.json()["dataset_version_id"]),
+                    raw_version_dir=source_dir,
+                    staging_root=tmp_path / "staging" / source_name,
+                    file_name="data.csv",
+                    required_columns=("value",),
+                    key_columns=("id",),
+                    mapping_version="v1",
+                    transform_version="v1",
+                )
+                assert staged.rows_rejected == 2
+                session.rollback()
+            recovered_body = {**body, "batch_id": str(recovered_id)}
+            altered_body = {**recovered_body, "mapping_version": "v2"}
+            assert (
+                await client.post(url, headers=admin, json=altered_body)
+            ).status_code == 409
+            recovered = await client.post(url, headers=admin, json=recovered_body)
+            assert recovered.status_code == 200, recovered.text
+            assert recovered.json()["rows_rejected"] == 2
+            assert (
+                await client.post(url, headers=admin, json=recovered_body)
+            ).json() == recovered.json()
+            recovered_issues = await client.get(
+                f"{url}/{recovered_id}/issues", headers=admin
+            )
+            assert len(recovered_issues.json()["items"]) == 2
             orphan_id = uuid4()
             orphan = tmp_path / "staging" / source_name / str(orphan_id)
             orphan.mkdir()

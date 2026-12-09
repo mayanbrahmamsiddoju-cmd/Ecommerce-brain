@@ -1,6 +1,24 @@
 # Olist mapping candidates — not approved
 
-The Olist dataset is a Brazilian historical source. These are **candidate relationships**, not approved mappings; actual files, rights, privacy and source dictionary must be inspected before use. No Olist source version is registered or loaded by this document.
+The Olist dataset is a Brazilian historical source. These are **candidate relationships**, not approved mappings; rights, privacy and the source dictionary must be reviewed before use. No Olist source version is registered or loaded by this document.
+
+## Inspection of downloaded archive
+
+A read-only inspection of the Kaggle download found nine CSV files. Archive SHA-256: `967e41e04fc306fe604e2a693f488995a8b41e5047418f8a5c8e4abd6deca784`. The archive was downloaded for inspection only and is not committed or selected for use.
+
+| File | Rows | Observed candidate key / issues |
+| --- | ---: | --- |
+| customers | 99,441 | `customer_id`: no duplicates; includes city and postal prefix; no email |
+| orders | 99,441 | `order_id`: no duplicates; some approval and delivery timestamps are missing |
+| order items | 112,650 | `(order_id, order_item_id)`: no duplicates; prices and freight are source amounts |
+| payments | 103,886 | `(order_id, payment_sequential)`: no duplicates |
+| reviews | 99,224 | `review_id` has 814 duplicate occurrences; comments are often missing and may contain personal data |
+| products | 32,951 | `product_id`: no duplicates; no product-name column; 610 category values missing |
+| sellers | 3,095 | `seller_id`: no duplicates |
+| geolocation | 1,000,163 | Postal prefixes are not assumed unique; no identity join approved |
+| category translation | 71 | Mapping requires source-specific review |
+
+These are observations, not proof of primary/foreign-key semantics. The standard staging row limit of 1,000,000 also excludes the entire geolocation file without a reviewed bounded adjustment.
 
 Kaggle source: https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce. Its public metadata identifies the license as CC BY-NC-SA 4.0 and describes anonymized real commerce data from 2016–2018. Confirm the license terms and suitability for the intended use, and inspect review text for personal data before selection.
 
