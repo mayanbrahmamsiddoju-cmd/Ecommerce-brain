@@ -26,6 +26,19 @@ Observed order status counts: `delivered` 96,478; `shipped` 1,107; `canceled` 62
 
 Kaggle source: https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce. Its public metadata identifies the license as CC BY-NC-SA 4.0 and describes anonymized real commerce data from 2016–2018. The project owner confirmed non-commercial use; attribution and applicable share-alike terms still apply. Assess the relevant source terms and privacy controls before selection or distribution; free-text reviews remain excluded pending review.
 
+## Profiled staging fields and mapping constraints
+
+The application profiler verified the four locally prepared files against their manifest. It observed the following fields and candidate keys; these are staging observations, not authorization to publish:
+
+| Source file | Observed fields | Candidate key | Proposed canonical interpretation / constraints |
+| --- | --- | --- | --- |
+| Orders | `order_id`, `customer_id`, `order_status`, `order_purchase_timestamp`, `order_approved_at`, `order_delivered_carrier_date`, `order_delivered_customer_date`, `order_estimated_delivery_date` | `order_id` | Source order identity and status; retain the source customer key. Timestamps are naive and cannot be stored as UTC instants until source timezone semantics are established. |
+| Order items | `order_id`, `order_item_id`, `product_id`, `seller_id`, `shipping_limit_date`, `price`, `freight_value` | (`order_id`, `order_item_id`) | Source order-item identity; price and freight are separate BRL amounts. Validate joins and monetary rules before mapping. |
+| Payments | `order_id`, `payment_sequential`, `payment_type`, `payment_installments`, `payment_value` | (`order_id`, `payment_sequential`) | Source payment identity and BRL payment value. Payment amount is not automatically merchandise GMV. |
+| Products | `product_id`, `product_category_name`, `product_name_lenght`, `product_description_lenght`, `product_photos_qty`, `product_weight_g`, `product_length_cm`, `product_height_cm`, `product_width_cm` | `product_id` | Product identity and optional source attributes; no product name exists. Units are explicit in the column names; preserve missing values. |
+
+All four candidate keys had zero missing and duplicate values in the inspected version. This does not establish referential integrity or prove the meaning of a key. Run `uv run --directory backend python -m app.ingestion.olist_profile --data-root <absolute-data-directory>` to reproduce aggregate profiles; profiling does not approve a source.
+
 | Candidate source identity | Candidate mapping | Review needed |
 | --- | --- | --- |
 | Product `product_id` | Product identity | Verify column and uniqueness against the actual file. Do not invent missing product names. |
