@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
 from app.database.models.audit_event import AuditEvent
+from app.database.models.ingestion import IngestionBatch
 from app.database.models.user import User
 from app.database.session import get_engine
 from app.ingestion.paths import ingestion_directories
@@ -163,6 +164,27 @@ def test_batch_staging_api(monkeypatch, tmp_path):
                 "MISSING_REQUIRED_VALUE",
             }
             assert (source_dir / "data.csv").read_bytes() == contents
+            artifact = (
+                tmp_path / "staging" / source_name / str(batch_id) / "staged.jsonl"
+            )
+            original_artifact = artifact.read_bytes()
+            artifact.write_bytes(b"tampered\n")
+            assert (await client.post(url, headers=admin, json=body)).status_code == 409
+            artifact.write_bytes(original_artifact)
+            assert (await client.post(url, headers=admin, json=body)).status_code == 200
+            artifact.unlink()
+            assert (await client.post(url, headers=admin, json=body)).status_code == 409
+            orphan_id = uuid4()
+            orphan = tmp_path / "staging" / source_name / str(orphan_id)
+            orphan.mkdir()
+            (orphan / "manifest.json").write_text("orphan", encoding="utf-8")
+            orphan_body = {**body, "batch_id": str(orphan_id)}
+            assert (
+                await client.post(url, headers=admin, json=orphan_body)
+            ).status_code == 409
+            assert (orphan / "manifest.json").read_text(encoding="utf-8") == "orphan"
+            with Session(engine) as session:
+                assert session.get(IngestionBatch, orphan_id) is None
             (source_dir / "data.csv").write_bytes(b"modified")
             failed_body = {**body, "batch_id": str(uuid4())}
             failed = await client.post(url, headers=admin, json=failed_body)

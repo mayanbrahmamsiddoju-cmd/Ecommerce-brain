@@ -6,6 +6,7 @@ commit failure can leave a batch directory that requires operator reconciliation
 No curated business records are published by this module.
 """
 
+import hashlib
 import json
 from collections import Counter
 from datetime import UTC, datetime
@@ -15,7 +16,12 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.database.models.ingestion import DataQualityIssue, DatasetSource, DatasetVersion, IngestionBatch
+from app.database.models.ingestion import (
+    DataQualityIssue,
+    DatasetSource,
+    DatasetVersion,
+    IngestionBatch,
+)
 from app.ingestion.catalog import DatasetSelection, SelectionStatus
 from app.ingestion.pipeline import BatchStatus
 from app.ingestion.staging import StagingError, stage_csv
@@ -23,6 +29,28 @@ from app.ingestion.staging import StagingError, stage_csv
 
 class StagingBatchConflict(ValueError):
     """A batch ID is already in use or its prior state cannot be resumed."""
+
+
+_ARTIFACT_NAMES = ("manifest.json", "staged.jsonl", "quarantine.jsonl")
+
+
+def _artifact_hashes(staging_root: Path, batch_id: UUID) -> dict[str, str]:
+    """Hash completed batch artifacts without following links out of the batch."""
+    root = staging_root.resolve()
+    batch_dir = root / str(batch_id)
+    if batch_dir.is_symlink() or batch_dir.resolve().parent != root:
+        raise StagingBatchConflict("Staging directory is unsafe")
+    hashes = {}
+    try:
+        for name in _ARTIFACT_NAMES:
+            path = batch_dir / name
+            if path.is_symlink() or not path.is_file():
+                raise StagingBatchConflict("Staging artifacts are unavailable")
+            with path.open("rb") as stream:
+                hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError as exc:
+        raise StagingBatchConflict("Staging artifacts are unavailable") from exc
+    return hashes
 
 
 def stage_registered_csv(
@@ -55,7 +83,9 @@ def stage_registered_csv(
         raise ValueError("Dataset version not found")
     # Serialize batch creation and review against changes to this source.
     source = session.scalar(
-        select(DatasetSource).where(DatasetSource.id == version.source_id).with_for_update()
+        select(DatasetSource)
+        .where(DatasetSource.id == version.source_id)
+        .with_for_update()
     )
     if source is None:
         raise ValueError("Dataset source not found")
@@ -78,10 +108,24 @@ def stage_registered_csv(
             or existing.transform_version != transform_version
             or existing.validation_summary.get("request") != request
         ):
-            raise StagingBatchConflict("Batch ID is associated with a different request")
+            raise StagingBatchConflict(
+                "Batch ID is associated with a different request"
+            )
         if existing.validation_summary.get("staging_completed") is True:
+            expected_hashes = existing.validation_summary.get("artifact_sha256")
+            if (
+                not isinstance(expected_hashes, dict)
+                or _artifact_hashes(staging_root, batch_id) != expected_hashes
+            ):
+                raise StagingBatchConflict("Staging artifacts cannot be verified")
             return existing
         raise StagingBatchConflict("Batch cannot be resumed; use a new batch ID")
+
+    # A prior transaction may have rolled back after staging was renamed.
+    # Do not claim its ID or overwrite artifacts until an operator reconciles it.
+    target = staging_root.resolve() / str(batch_id)
+    if target.exists() or target.is_symlink():
+        raise StagingBatchConflict("Untracked staging artifacts require reconciliation")
 
     batch = IngestionBatch(
         id=batch_id,
@@ -144,6 +188,7 @@ def stage_registered_csv(
         "request": request,
         "staging_completed": True,
         "issue_counts": dict(counts),
+        "artifact_sha256": _artifact_hashes(staging_root, batch_id),
     }
     if staged.rows_rejected:
         batch.status = BatchStatus.QUARANTINED.value
