@@ -10,6 +10,10 @@
 .env.*
 !.env.example
 !.env.*.example
+*.pem
+*.key
+*.pem
+*.key
 
 # Dependencies and virtual environments
 node_modules/
