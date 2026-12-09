@@ -7,11 +7,30 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.v1.auth import router as auth_router
 from app.config import ConfigurationError
+from app.core.exceptions import ApiError
 from app.core.logging import log_request
 from app.database.session import get_engine
 
 app = FastAPI(title="AI E-commerce Operations Brain")
+app.include_router(auth_router)
+
+
+@app.exception_handler(ApiError)
+async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {
+                "code": exc.code,
+                "message": exc.message,
+                "details": [],
+                "request_id": request.state.request_id,
+            }
+        },
+        headers={"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None,
+    )
 
 
 @app.middleware("http")
