@@ -11,7 +11,7 @@ import json
 import shutil
 import tempfile
 import zipfile
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from app.ingestion.catalog import DatasetSelection
@@ -29,12 +29,16 @@ FILES = (
 MAX_FILE_BYTES = 256 * 1024 * 1024
 
 
-def prepare_candidate(archive: Path, raw_root: Path, manifest_root: Path) -> tuple[Path, Path]:
+def prepare_candidate(
+    archive: Path, raw_root: Path, manifest_root: Path, *, retrieved_at: datetime
+) -> tuple[Path, Path]:
     """Extract exact bytes into a new raw version and write a pending manifest.
 
-    Existing files are never overwritten. The manifest's retrieval time is the
-    archive file's modification time, not an assertion about the dataset version.
+    The caller supplies the actual acquisition time; file modification time is
+    not evidence of retrieval. Existing files are never overwritten.
     """
+    if retrieved_at.tzinfo is None or retrieved_at.utcoffset() is None:
+        raise ValueError("Retrieval timestamp must include a timezone")
     archive = archive.resolve(strict=True)
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != ARCHIVE_SHA256:
@@ -79,7 +83,7 @@ def prepare_candidate(archive: Path, raw_root: Path, manifest_root: Path) -> tup
                 "Non-commercial use; attribution and applicable share-alike terms. "
                 "Confirm source terms and privacy controls before selection or distribution."
             ),
-            retrieved_at=datetime.fromtimestamp(archive.stat().st_mtime, UTC),
+            retrieved_at=retrieved_at,
             source_version=SOURCE_VERSION,
             files=tuple(records),
             geography="Brazil",
@@ -111,9 +115,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Prepare Olist files for source review")
     parser.add_argument("archive", type=Path, help="Previously downloaded Olist ZIP")
     parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument(
+        "--retrieved-at", required=True,
+        help="Actual archive retrieval time, ISO 8601 with timezone (not file mtime)",
+    )
     args = parser.parse_args()
+    try:
+        retrieved_at = datetime.fromisoformat(args.retrieved_at)
+        if retrieved_at.tzinfo is None or retrieved_at.utcoffset() is None:
+            raise ValueError
+    except ValueError:
+        parser.error("--retrieved-at must be an ISO 8601 timestamp with timezone")
     raw, manifest = prepare_candidate(
-        args.archive, args.data_root / "raw", args.data_root / "manifests"
+        args.archive, args.data_root / "raw", args.data_root / "manifests",
+        retrieved_at=retrieved_at,
     )
     print(f"Prepared raw source: {raw}\nPending-review manifest: {manifest}")
 

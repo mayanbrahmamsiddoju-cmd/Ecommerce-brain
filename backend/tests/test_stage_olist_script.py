@@ -88,6 +88,24 @@ def test_rejects_pending_review_before_login():
         stage(FakeClient(), pending, "admin@example.com", "password")
 
 
+def test_quarantined_batch_stops_and_logs_out(capsys):
+    client = FakeClient()
+    original_post = client.post
+
+    def post(url, **kwargs):
+        response = original_post(url, **kwargs)
+        if url.endswith("/batches"):
+            response.payload.update(status="QUARANTINED", rows_accepted=0, rows_rejected=1)
+        return response
+
+    client.post = post
+    with pytest.raises(RuntimeError, match="quarantined"):
+        stage(client, selection(), "admin@example.com", "private-password")
+    assert len(client.batches) == 1
+    assert client.logout_count == 1
+    assert "Staging complete" not in capsys.readouterr().out
+
+
 def test_login_error_does_not_include_response_or_credentials():
     client = FakeClient()
     client.post = lambda *args, **kwargs: Response(
