@@ -64,6 +64,7 @@ def scoped_business_records(
             (
                 ProvenanceRecord.simulation_run_id == scope.simulation_run_id,
                 ProvenanceRecord.dataset_version_id.is_(None),
+                ProvenanceRecord.ingestion_batch_id.is_(None),
             )
         )
     return exists(select(1).select_from(ProvenanceRecord).where(and_(*conditions)))

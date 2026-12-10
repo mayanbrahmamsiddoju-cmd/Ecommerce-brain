@@ -70,7 +70,8 @@ class ProvenanceRecord(Base):
             "AND ingestion_batch_id IS NOT NULL AND source_record_id IS NOT NULL "
             "AND simulation_run_id IS NULL) OR "
             "(record_origin = 'SIMULATED' AND simulation_run_id IS NOT NULL "
-            "AND scenario_id IS NOT NULL AND generator_version IS NOT NULL AND seed IS NOT NULL)",
+            "AND scenario_id IS NOT NULL AND generator_version IS NOT NULL AND seed IS NOT NULL "
+            "AND dataset_version_id IS NULL AND ingestion_batch_id IS NULL)",
             name="ck_provenance_required_lineage",
         ),
         Index("ix_provenance_batch", "ingestion_batch_id"),

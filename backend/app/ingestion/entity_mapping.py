@@ -101,12 +101,23 @@ def review_mapping(
     )
     if reviewer is None or not reviewer.is_active or reviewer.role != Role.ADMIN:
         raise PermissionError("An active administrator must review mappings")
+    source_id = session.scalar(
+        select(SourceEntityMap.dataset_source_id).where(
+            SourceEntityMap.id == mapping_id
+        )
+    )
+    if source_id is None:
+        raise ValueError("Mapping not found")
+    source = session.scalar(
+        select(DatasetSource).where(DatasetSource.id == source_id).with_for_update()
+    )
     mapping = session.scalar(
         select(SourceEntityMap)
         .where(SourceEntityMap.id == mapping_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    if mapping is None:
+    if source is None or mapping is None or mapping.dataset_source_id != source_id:
         raise ValueError("Mapping not found")
     if mapping.review_status != "PENDING_REVIEW":
         raise MappingConflict("Mapping has already been reviewed")

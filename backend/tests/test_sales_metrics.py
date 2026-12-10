@@ -114,5 +114,9 @@ def test_invalid_amounts_and_scope_fail_closed():
             SalesItem(uuid4(), uuid4(), scope, amount)
     with pytest.raises(ValueError):
         MetricScope(RecordOrigin.SIMULATED, "INR")
+    with pytest.raises(ValueError, match="must use INR"):
+        MetricScope(RecordOrigin.SIMULATED, "BRL", simulation_run_id=uuid4())
+    with pytest.raises(ValueError, match="must use INR"):
+        MetricScope(RecordOrigin.SIMULATED, "BRL", simulation_run_id=uuid4())
     with pytest.raises(ValueError):
         MetricScope(RecordOrigin.HISTORICAL, "brl", dataset_version_id=uuid4())

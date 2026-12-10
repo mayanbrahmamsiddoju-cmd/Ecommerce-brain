@@ -194,6 +194,16 @@ def test_source_registry_end_to_end(monkeypatch):
                 )
                 session.commit()
             batch_url = f"/api/v1/ingestion/batches/{batch_id}"
+            for operation in ("validate", "publish"):
+                assert (
+                    await client.post(f"{batch_url}/{operation}", headers=analyst)
+                ).status_code == 403
+                assert (
+                    await client.post(
+                        f"/api/v1/ingestion/batches/{uuid4()}/{operation}",
+                        headers=admin,
+                    )
+                ).status_code == 404
             assert (await client.get(batch_url, headers=analyst)).status_code == 403
             batch_response = await client.get(batch_url, headers=admin)
             assert batch_response.status_code == 200

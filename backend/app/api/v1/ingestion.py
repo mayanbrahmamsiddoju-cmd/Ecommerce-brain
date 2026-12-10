@@ -23,7 +23,13 @@ from app.database.models.user import User
 from app.database.session import get_session
 from app.dependencies import AuthenticatedUser, require_permission
 from app.ingestion.catalog import DatasetSelection, update_version_review
+from app.ingestion.mapping_batch import (
+    MappingBatchError,
+    create_pending_source_mappings,
+)
+from app.ingestion.mapping_review_batch import review_source_key_batch
 from app.ingestion.paths import ingestion_directories
+from app.ingestion.publication import PublicationError, publish_batch, validate_batch
 from app.ingestion.repository import (
     DatasetVersionConflict,
     create_source,
@@ -56,6 +62,13 @@ class StageBatchRequest(BaseModel):
     timestamp_columns: tuple[str, ...] = Field(default=(), max_length=200)
     mapping_version: str = Field(min_length=1, max_length=100)
     transform_version: str = Field(min_length=1, max_length=100)
+
+
+class BatchMappingReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    staged_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    evidence: str = Field(min_length=1, max_length=4000)
 
 
 class StageBatchResponse(BaseModel):
@@ -248,6 +261,172 @@ def start_batch(
         ) from None
     except ValueError:
         raise ApiError(422, "VALIDATION_ERROR", "The batch cannot be staged.") from None
+    except (ConfigurationError, SQLAlchemyError, OSError):
+        raise ApiError(
+            503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."
+        ) from None
+
+
+def _transition_batch(
+    batch_id: UUID, request: Request, admin: AuthenticatedUser, *, publish: bool
+) -> StageBatchResponse:
+    """Apply a canonical transition and audit it in the same transaction."""
+    try:
+        with get_session() as session:
+            _check_admin(session, admin)
+            batch = session.get(IngestionBatch, batch_id)
+            if batch is None:
+                raise ApiError(404, "RESOURCE_NOT_FOUND", "Ingestion batch not found.")
+            version = session.get(DatasetVersion, batch.dataset_version_id)
+            source = (
+                session.scalar(
+                    select(DatasetSource)
+                    .where(DatasetSource.id == version.source_id)
+                    .with_for_update()
+                )
+                if version
+                else None
+            )
+            if version is None or source is None:
+                raise ApiError(409, "CONFLICT", "The batch source is unavailable.")
+            batch = session.scalar(
+                select(IngestionBatch)
+                .where(IngestionBatch.id == batch_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if batch is None or batch.dataset_version_id != version.id:
+                raise ApiError(409, "CONFLICT", "The batch source is unavailable.")
+            _, staging_root = ingestion_directories(source.name, version.version_label)
+            previous_status = batch.status
+            if publish:
+                publish_batch(session, batch, staging_root / str(batch_id))
+            else:
+                validate_batch(session, batch, staging_root / str(batch_id))
+            if not publish or batch.status != previous_status:
+                session.add(
+                    AuditEvent(
+                        actor_id=admin.id,
+                        action="INGESTION_BATCH_PUBLISHED"
+                        if publish
+                        else "INGESTION_BATCH_VALIDATED",
+                        resource_type="INGESTION_BATCH",
+                        resource_id=batch.id,
+                        request_id=request.state.request_id,
+                        before_data={"status": previous_status},
+                        after_data={"status": batch.status},
+                    )
+                )
+            result = StageBatchResponse(
+                batch_id=batch.id,
+                status=batch.status,
+                staging_completed=batch.validation_summary.get("staging_completed")
+                is True,
+                rows_read=batch.rows_read,
+                rows_accepted=batch.rows_accepted,
+                rows_rejected=batch.rows_rejected,
+            )
+            session.commit()
+            return result
+    except (PublicationError, StagingBatchConflict, ValueError):
+        raise ApiError(
+            409, "CONFLICT", "The batch cannot be transitioned safely."
+        ) from None
+    except (ConfigurationError, SQLAlchemyError, OSError):
+        raise ApiError(
+            503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."
+        ) from None
+
+
+@router.post("/batches/{batch_id}/validate", response_model=StageBatchResponse)
+def validate_canonical_batch(
+    batch_id: UUID, request: Request, admin: Admin
+) -> StageBatchResponse:
+    return _transition_batch(batch_id, request, admin, publish=False)
+
+
+@router.post("/batches/{batch_id}/publish", response_model=StageBatchResponse)
+def publish_canonical_batch(
+    batch_id: UUID, request: Request, admin: Admin
+) -> StageBatchResponse:
+    return _transition_batch(batch_id, request, admin, publish=True)
+
+
+@router.post("/batches/{batch_id}/mapping-proposals")
+def propose_batch_mappings(batch_id: UUID, request: Request, admin: Admin) -> dict:
+    """Create pending identity mappings, never approvals or canonical records."""
+    try:
+        with get_session() as session:
+            _check_admin(session, admin)
+            batch = session.get(IngestionBatch, batch_id)
+            version = (
+                session.get(DatasetVersion, batch.dataset_version_id) if batch else None
+            )
+            if batch is None or version is None:
+                raise ApiError(404, "RESOURCE_NOT_FOUND", "Ingestion batch not found.")
+            source = session.get(DatasetSource, version.source_id)
+            if source is None:
+                raise ApiError(409, "CONFLICT", "The batch source is unavailable.")
+            _, staging_root = ingestion_directories(source.name, version.version_label)
+            examined, created = create_pending_source_mappings(
+                session, batch_id, staging_root / str(batch_id)
+            )
+            if created:
+                session.add(
+                    AuditEvent(
+                        actor_id=admin.id,
+                        action="SOURCE_MAPPING_BATCH_PROPOSED",
+                        resource_type="INGESTION_BATCH",
+                        resource_id=batch_id,
+                        request_id=request.state.request_id,
+                        after_data={"examined": examined, "created": created},
+                    )
+                )
+            session.commit()
+            return {"batch_id": batch_id, "examined": examined, "created": created}
+    except (MappingBatchError, StagingBatchConflict):
+        raise ApiError(409, "CONFLICT", "The batch cannot be mapped safely.") from None
+    except (ConfigurationError, SQLAlchemyError, OSError):
+        raise ApiError(
+            503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."
+        ) from None
+
+
+@router.post("/batches/{batch_id}/mapping-review")
+def review_batch_mappings(
+    batch_id: UUID, body: BatchMappingReviewRequest, request: Request, admin: Admin
+) -> dict:
+    """Review deterministic identities, not cross-source links or publication."""
+    try:
+        with get_session() as session:
+            _check_admin(session, admin)
+            batch = session.get(IngestionBatch, batch_id)
+            version = (
+                session.get(DatasetVersion, batch.dataset_version_id) if batch else None
+            )
+            if batch is None or version is None:
+                raise ApiError(404, "RESOURCE_NOT_FOUND", "Ingestion batch not found.")
+            source = session.get(DatasetSource, version.source_id)
+            if source is None:
+                raise ApiError(409, "CONFLICT", "The batch source is unavailable.")
+            _, staging_root = ingestion_directories(source.name, version.version_label)
+            examined, approved = review_source_key_batch(
+                session,
+                batch_id,
+                staging_root / str(batch_id),
+                reviewer_id=admin.id,
+                evidence=body.evidence,
+                staged_sha256=body.staged_sha256,
+                request_id=request.state.request_id,
+            )
+            session.commit()
+            return {"batch_id": batch_id, "examined": examined, "approved": approved}
+    except PermissionError:
+        raise ApiError(403, "FORBIDDEN", "This operation is not permitted.") from None
+    except (MappingBatchError, StagingBatchConflict, ValueError):
+        raise ApiError(
+            409, "CONFLICT", "The batch cannot be reviewed safely."
+        ) from None
     except (ConfigurationError, SQLAlchemyError, OSError):
         raise ApiError(
             503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."

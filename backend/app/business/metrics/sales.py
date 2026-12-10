@@ -48,8 +48,11 @@ class MetricScope:
         if self.origin == RecordOrigin.HISTORICAL:
             if self.dataset_version_id is None or self.simulation_run_id is not None:
                 raise ValueError("Historical scope requires a dataset version only")
-        elif self.simulation_run_id is None or self.dataset_version_id is not None:
-            raise ValueError("Simulated scope requires a simulation run only")
+        else:
+            if self.simulation_run_id is None or self.dataset_version_id is not None:
+                raise ValueError("Simulated scope requires a simulation run only")
+            if self.currency != "INR":
+                raise ValueError("Simulated Indian business records must use INR")
 
 
 def validate_mode_scope(

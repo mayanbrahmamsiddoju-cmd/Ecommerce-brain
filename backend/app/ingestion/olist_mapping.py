@@ -1,14 +1,15 @@
 """Typed Olist commerce field mappings; these do not publish or approve links.
 
-Source timestamps without offsets are retained as written and deliberately do
-not become UTC instants. Each mapped record remains scoped to its source batch;
-joining records and publishing them requires separate validation and review.
+Source timestamps are retained as written. Naive timestamps become UTC
+instants only when a documented timezone is supplied and the local time is
+unambiguous. Publication requires separate validation and review.
 """
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 class OlistMappingError(ValueError):
@@ -101,7 +102,9 @@ def _amount(values: dict[str, str], field: str) -> Decimal:
     return amount
 
 
-def _timestamp(values: dict[str, str], field: str) -> SourceTimestamp:
+def _timestamp(
+    values: dict[str, str], field: str, source_timezone: str | None = None
+) -> SourceTimestamp:
     text = _required(values, field)
     if len(text) < 19 or text[10] not in ("T", " "):
         raise OlistMappingError(f"Invalid source timestamp: {field}")
@@ -110,16 +113,36 @@ def _timestamp(values: dict[str, str], field: str) -> SourceTimestamp:
     except ValueError as exc:
         raise OlistMappingError(f"Invalid source timestamp: {field}") from exc
     instant = parsed.astimezone(UTC) if parsed.utcoffset() is not None else None
+    if instant is None and source_timezone is not None:
+        try:
+            zone = ZoneInfo(source_timezone)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise OlistMappingError("Invalid documented source timezone") from exc
+        candidates = set()
+        for fold in (0, 1):
+            candidate = parsed.replace(tzinfo=zone, fold=fold).astimezone(UTC)
+            if candidate.astimezone(zone).replace(tzinfo=None) == parsed:
+                candidates.add(candidate)
+        if len(candidates) != 1:
+            raise OlistMappingError(
+                f"Ambiguous or nonexistent source timestamp: {field}"
+            )
+        instant = candidates.pop()
     return SourceTimestamp(original=text, utc_instant=instant)
 
 
-def map_order(values: dict[str, str], context: SourceContext) -> OlistOrder:
+def map_order(
+    values: dict[str, str],
+    context: SourceContext,
+    *,
+    source_timezone: str | None = None,
+) -> OlistOrder:
     return OlistOrder(
         context=context,
         source_id=_required(values, "order_id"),
         customer_source_id=_optional(values, "customer_id"),
         status=_required(values, "order_status"),
-        purchased_at=_timestamp(values, "order_purchase_timestamp"),
+        purchased_at=_timestamp(values, "order_purchase_timestamp", source_timezone),
     )
 
 
