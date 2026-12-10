@@ -92,6 +92,7 @@ def prepare_candidate(
         selection = DatasetSelection(
             manifest=manifest,
             domain="sales",
+            retrieval_time_basis="OPERATOR_REPORTED",
             mapping_status="PENDING_REVIEW",
             known_limitations=(
                 "Source timestamps are naive; timezone semantics need review.",

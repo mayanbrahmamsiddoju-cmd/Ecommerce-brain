@@ -33,6 +33,7 @@
     "schema_fingerprint": null
   },
   "domain": "sales",
+  "retrieval_time_basis": "FILE_MODIFICATION_TIME",
   "status": "SELECTED",
   "license_reviewed": true,
   "privacy_reviewed": true,

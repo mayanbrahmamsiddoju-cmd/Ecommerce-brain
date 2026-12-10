@@ -69,6 +69,7 @@ def selection():
 
 
 def test_operator_reuses_source_and_batch_ids_without_printing_secrets(capsys):
+    assert selection().retrieval_time_basis == "FILE_MODIFICATION_TIME"
     client = FakeClient()
     stage(client, selection(), "admin@example.com", "private-password")
     first = list(client.batches)

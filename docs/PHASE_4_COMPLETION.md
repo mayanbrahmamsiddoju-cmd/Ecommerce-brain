@@ -1,6 +1,6 @@
 # Phase 4 — ingestion status
 
-**Status: incomplete.** A reviewed source manifest is not the same as an application database registration or a published canonical dataset.
+**Status: ingestion foundation verified with limitations.** A reviewed staging manifest is not approval for canonical publication. The legacy Olist retrieval timestamp remains unverified; the local selection review now marks its basis as file modification time, and an authenticated registration retry is needed to persist that correction in the application catalog.
 
 ## Current state
 
@@ -12,9 +12,17 @@
 - The marketing funnel candidate describes seller leads, not demonstrated store advertising metrics. An inventory candidate's actual CSV was profiled, but currency and generation provenance remain unresolved. No inventory, campaign or support source has been selected; insufficient source data remains unavailable, with controlled simulation planned in Phase 6.
 - On this local Windows installation, inspected raw and staging directories list inherited access for the current user, Administrators and SYSTEM; representative files list inherited SYSTEM, Administrators and OWNER RIGHTS. This is not an exhaustive effective-access or retention audit.
 
-## Outstanding acceptance work
+## Phase 4 acceptance evidence
 
-1. Complete any required effective-access and retention review for all local raw, staging and quarantine artifacts. Invalid-row quarantine and API idempotency have been exercised with fixtures in the isolated test database; the Olist application run contained no rejected rows.
-2. Complete selection or record defensible unavailability without fabricating source data. Inventory, marketing and support candidate CSVs were profiled but remain unselected due to unresolved provenance, semantics, currency or privacy concerns; see the source review.
-3. Complete Phase 4 acceptance verification. Field handling is documented, but candidate identity relationships are not approved mappings; prevent unsupported joins and preserve Brazil/BRL and source time semantics.
-4. Canonical publication and deterministic analytics are Phase 5; controlled simulation is Phase 6. The existing `publication.py` rejects publication. The current canonical schema is not suitable for Olist and must be corrected before loading historical data.
+- Selected Olist source: license, restrictions, checksums and staging-only selection are recorded in the manifest and source review. The timestamp marked `retrieved_at` is not a verified download time; do not use it as such. Other candidate sources remain unselected for the reasons documented in the review.
+- Raw integrity and batch idempotency: the local Olist files were staged and retried with checksums in isolated test transactions; the four existing application batches were also checked through the staging service in a rolled-back transaction.
+- Mapping: field-level handling, key inspection and publication gates are documented in `MAPPING_REVIEW.md`. These are not approved canonical entity mappings.
+- Quarantine and idempotency: the PostgreSQL-backed staging API test exercises rejected rows, reason codes, repeated and concurrent requests, tampered artifacts and recovery. Real Olist staging rejected no rows under the configured staging rules.
+- Latest verification: 62 backend tests passed against the isolated test database, including local Olist tests; targeted Ruff checks passed. A Starlette TestClient deprecation warning remains.
+
+## Remaining boundaries and operational follow-up
+
+1. Re-register the unchanged version using the authenticated `scripts.stage_olist` command to persist the revised retrieval-time basis in the application review. This leaves the manifest checksum and batch identities intact. Until then the application catalog retains its prior review and the actual retrieval date is unknown.
+2. Complete effective-access and retention review for all local raw, staging and quarantine artifacts before broader use; representative ACL inspection is not an exhaustive audit.
+3. Inventory, marketing and support candidates remain unselected due to unresolved provenance, semantics, currency or privacy concerns. Treat those signals as unavailable, not zero or historical Olist facts; controlled simulation is planned for Phase 6.
+4. Canonical publication and deterministic analytics are Phase 5. `publication.py` rejects publication. Fix the canonical schema, source-time semantics and provenance, review mapping decisions and validate loading before using Olist for analytics.

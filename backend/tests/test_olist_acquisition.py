@@ -26,6 +26,7 @@ def test_candidate_extraction_is_restricted_and_never_overwrites(tmp_path, monke
     selection = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert selection["status"] == "PENDING_REVIEW"
     assert selection["manifest"]["currency"] == "BRL"
+    assert selection["retrieval_time_basis"] == "OPERATOR_REPORTED"
     assert selection["manifest"]["retrieved_at"] == "2025-01-02T00:00:00Z"
     assert {path.name for path in raw.iterdir()} == set(olist_acquisition.FILES)
     assert not (raw / "olist_order_reviews_dataset.csv").exists()

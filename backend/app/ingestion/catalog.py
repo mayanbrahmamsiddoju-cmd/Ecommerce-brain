@@ -13,6 +13,12 @@ class SelectionStatus(StrEnum):
     DECLINED = "DECLINED"
 
 
+class RetrievalTimeBasis(StrEnum):
+    UNKNOWN = "UNKNOWN"
+    OPERATOR_REPORTED = "OPERATOR_REPORTED"
+    FILE_MODIFICATION_TIME = "FILE_MODIFICATION_TIME"
+
+
 def review_for_version(review: dict, version_id: str) -> dict | None:
     """Return only the decision bound to the requested immutable version."""
     versions = review.get("versions")
@@ -51,6 +57,7 @@ class DatasetSelection(BaseModel):
     privacy_reviewed: bool = False
     rationale: str | None = Field(default=None, max_length=4000)
     known_limitations: tuple[str, ...] = ()
+    retrieval_time_basis: RetrievalTimeBasis = RetrievalTimeBasis.UNKNOWN
     mapping_status: str = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")

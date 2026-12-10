@@ -132,6 +132,7 @@ def test_source_registry_end_to_end(monkeypatch):
                 license_reviewed=True,
                 privacy_reviewed=True,
                 rationale="Reviewed test source",
+                retrieval_time_basis="FILE_MODIFICATION_TIME",
             )
             reviewed = await client.post(
                 url, headers=admin, json={"source_id": source_id, "selection": selected}
@@ -149,6 +150,8 @@ def test_source_registry_end_to_end(monkeypatch):
                 found = found or any(
                     item["id"] == source_id
                     and item["selection_review"]["status"] == "SELECTED"
+                    and item["selection_review"]["retrieval_time_basis"]
+                    == "FILE_MODIFICATION_TIME"
                     for item in page["items"]
                 )
                 if found or page["next_offset"] is None:
