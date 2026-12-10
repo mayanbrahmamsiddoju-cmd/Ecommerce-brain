@@ -24,15 +24,35 @@ def test_item_prices_cannot_be_swapped_without_detection(tmp_path, monkeypatch):
         "order_id,order_status\no1,delivered\n", encoding="utf-8"
     )
     (tmp_path / FILES[1]).write_text(
-        "order_id,order_item_id,price\no1,1,10.00\no1,2,20.00\n", encoding="utf-8"
+        "order_id,order_item_id,price,freight_value,product_id\no1,1,10.00,2.00,p1\no1,2,20.00,3.00,p1\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(
         "app.ingestion.canonical_reconciliation.verify_raw_files", lambda *_: ()
     )
     orders = [("o1", "delivered")]
+    version = uuid4()
     items = [
-        (json.dumps(["o1", "1"]), Decimal("20.00"), 1),
-        (json.dumps(["o1", "2"]), Decimal("10.00"), 1),
+        (
+            json.dumps(["o1", "1"]),
+            Decimal("20.00"),
+            Decimal("2.00"),
+            1,
+            "p1",
+            "HISTORICAL",
+            version,
+            version,
+        ),
+        (
+            json.dumps(["o1", "2"]),
+            Decimal("10.00"),
+            Decimal("3.00"),
+            1,
+            "p1",
+            "HISTORICAL",
+            version,
+            version,
+        ),
     ]
     with pytest.raises(ReconciliationError, match="item values"):
         _verify_source_rows(

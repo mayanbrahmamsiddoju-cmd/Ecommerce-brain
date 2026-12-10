@@ -29,7 +29,10 @@ def test_reconciliation_matches_source_and_rejects_changed_amount(tmp_path):
     files = []
     for name, content in (
         (FILES[0], b"order_id,order_status\no1,delivered\n"),
-        (FILES[1], b"order_id,order_item_id,price\no1,1,12.30\n"),
+        (
+            FILES[1],
+            b"order_id,order_item_id,price,freight_value,product_id\no1,1,12.30,4.25,p1\n",
+        ),
     ):
         (tmp_path / name).write_bytes(content)
         files.append({"path": name, "sha256": hashlib.sha256(content).hexdigest()})
@@ -186,6 +189,7 @@ def test_reconciliation_matches_source_and_rejects_changed_amount(tmp_path):
                 product_id=product_id,
                 quantity=1,
                 price=Decimal("12.30"),
+                freight=Decimal("4.25"),
                 currency="BRL",
             )
             session.add(item)
@@ -211,6 +215,21 @@ def test_reconciliation_matches_source_and_rejects_changed_amount(tmp_path):
             item_lineage.source_record_id = '["o1","1"]'
             mapping.source_record_id = item_lineage.source_record_id
             session.flush()
+            item.freight = Decimal("4.26")
+            session.flush()
+            with pytest.raises(ReconciliationError, match="item values"):
+                reconcile_published_olist(
+                    session, dataset_version_id=version_id, raw_version_dir=tmp_path
+                )
+            item.freight = Decimal("4.25")
+            product_lineage = session.get(ProvenanceRecord, product_prov)
+            product_lineage.source_record_id = "wrong-product"
+            session.flush()
+            with pytest.raises(ReconciliationError, match="item values"):
+                reconcile_published_olist(
+                    session, dataset_version_id=version_id, raw_version_dir=tmp_path
+                )
+            product_lineage.source_record_id = "p1"
             item.price = Decimal("12.31")
             session.flush()
             with pytest.raises(ReconciliationError, match="do not match"):

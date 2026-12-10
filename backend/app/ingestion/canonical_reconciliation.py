@@ -15,7 +15,7 @@ from app.business.sales.repository import (
     SalesDataUnavailable,
     _require_published_olist_cohort,
 )
-from app.database.models.canonical import Order, OrderItem
+from app.database.models.canonical import Order, OrderItem, Product
 from app.database.models.ingestion import DatasetVersion
 from app.database.models.lineage import ProvenanceRecord
 from app.ingestion.manifests import DatasetSourceManifest
@@ -80,7 +80,11 @@ def _verify_source_rows(
         }
     with (raw_dir / FILES[1]).open(encoding="utf-8-sig", newline="") as stream:
         items = {
-            (row["order_id"], row["order_item_id"]): row["price"]
+            (row["order_id"], row["order_item_id"]): (
+                row["price"],
+                row["freight_value"],
+                row["product_id"],
+            )
             for row in csv.DictReader(stream)
         }
 
@@ -97,22 +101,49 @@ def _verify_source_rows(
     if orders:
         raise ReconciliationError("Canonical order identities do not match the source")
 
+    product_lineage = aliased(ProvenanceRecord)
     rows = session.execute(
-        select(ProvenanceRecord.source_record_id, OrderItem.price, OrderItem.quantity)
+        select(
+            ProvenanceRecord.source_record_id,
+            OrderItem.price,
+            OrderItem.freight,
+            OrderItem.quantity,
+            product_lineage.source_record_id,
+            product_lineage.record_origin,
+            product_lineage.dataset_version_id,
+            ProvenanceRecord.dataset_version_id,
+        )
         .select_from(OrderItem)
         .join(ProvenanceRecord, OrderItem.provenance_id == ProvenanceRecord.id)
+        .join(Product, OrderItem.product_id == Product.id)
+        .join(product_lineage, Product.provenance_id == product_lineage.id)
         .where(ProvenanceRecord.ingestion_batch_id == item_batch)
         .execution_options(yield_per=1000)
     )
-    for key, price, quantity in rows:
+    for (
+        key,
+        price,
+        freight,
+        quantity,
+        product_key,
+        origin,
+        product_version,
+        item_version,
+    ) in rows:
         try:
             parts = json.loads(key)
-            source_price = (
-                items.pop(tuple(parts), None) if isinstance(parts, list) else None
-            )
+            source = items.pop(tuple(parts), None) if isinstance(parts, list) else None
         except (TypeError, ValueError):
             raise ReconciliationError("Invalid canonical item identity") from None
-        if source_price is None or quantity != 1 or price != Decimal(source_price):
+        if (
+            source is None
+            or quantity != 1
+            or price != Decimal(source[0])
+            or freight != Decimal(source[1])
+            or product_key != source[2]
+            or origin != "HISTORICAL"
+            or product_version != item_version
+        ):
             raise ReconciliationError("Canonical item values do not match the source")
     if items:
         raise ReconciliationError("Canonical item identities do not match the source")

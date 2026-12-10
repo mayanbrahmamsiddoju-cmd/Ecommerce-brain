@@ -83,7 +83,10 @@ def test_commerce_publication_relationships_and_rollback(tmp_path):
             raw_files = []
             for name, content in (
                 (FILES[0], b"order_id,order_status\no1,delivered\n"),
-                (FILES[1], b"order_id,order_item_id,price\no1,1,12.30\n"),
+                (
+                    FILES[1],
+                    b"order_id,order_item_id,price,freight_value,product_id\no1,1,12.30,4.25,p1\n",
+                ),
             ):
                 (raw_dir / name).write_bytes(content)
                 raw_files.append(
