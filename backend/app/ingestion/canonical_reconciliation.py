@@ -1,7 +1,9 @@
 """Compare reviewed Olist publication with its checksum-verified raw source."""
 
+import csv
 import hashlib
 import json
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
 
@@ -17,11 +19,13 @@ from app.database.models.canonical import Order, OrderItem
 from app.database.models.ingestion import DatasetVersion
 from app.database.models.lineage import ProvenanceRecord
 from app.ingestion.manifests import DatasetSourceManifest
+from app.ingestion.olist_acquisition import FILES
 from app.ingestion.olist_reconciliation import (
     ReconciliationError,
     StatusAggregate,
     reconcile_olist_statuses,
 )
+from app.ingestion.raw_verification import VerificationStatus, verify_raw_files
 
 
 def _verify_item_relationships(
@@ -60,6 +64,63 @@ def _verify_item_relationships(
             raise ReconciliationError(
                 "Canonical item relationship does not match source"
             )
+
+
+def _verify_source_rows(
+    session: Session,
+    manifest: DatasetSourceManifest,
+    raw_dir: Path,
+    order_batch: UUID,
+    item_batch: UUID,
+) -> None:
+    """Compare exact identities, statuses and item prices without exposing keys."""
+    with (raw_dir / FILES[0]).open(encoding="utf-8-sig", newline="") as stream:
+        orders = {
+            row["order_id"]: row["order_status"] for row in csv.DictReader(stream)
+        }
+    with (raw_dir / FILES[1]).open(encoding="utf-8-sig", newline="") as stream:
+        items = {
+            (row["order_id"], row["order_item_id"]): row["price"]
+            for row in csv.DictReader(stream)
+        }
+
+    rows = session.execute(
+        select(ProvenanceRecord.source_record_id, Order.status)
+        .select_from(Order)
+        .join(ProvenanceRecord, Order.provenance_id == ProvenanceRecord.id)
+        .where(ProvenanceRecord.ingestion_batch_id == order_batch)
+        .execution_options(yield_per=1000)
+    )
+    for key, status in rows:
+        if orders.pop(key, None) != status:
+            raise ReconciliationError("Canonical order values do not match the source")
+    if orders:
+        raise ReconciliationError("Canonical order identities do not match the source")
+
+    rows = session.execute(
+        select(ProvenanceRecord.source_record_id, OrderItem.price, OrderItem.quantity)
+        .select_from(OrderItem)
+        .join(ProvenanceRecord, OrderItem.provenance_id == ProvenanceRecord.id)
+        .where(ProvenanceRecord.ingestion_batch_id == item_batch)
+        .execution_options(yield_per=1000)
+    )
+    for key, price, quantity in rows:
+        try:
+            parts = json.loads(key)
+            source_price = (
+                items.pop(tuple(parts), None) if isinstance(parts, list) else None
+            )
+        except (TypeError, ValueError):
+            raise ReconciliationError("Invalid canonical item identity") from None
+        if source_price is None or quantity != 1 or price != Decimal(source_price):
+            raise ReconciliationError("Canonical item values do not match the source")
+    if items:
+        raise ReconciliationError("Canonical item identities do not match the source")
+    if any(
+        result.status != VerificationStatus.VERIFIED
+        for result in verify_raw_files(manifest, raw_dir)
+    ):
+        raise ReconciliationError("Source file verification failed")
 
 
 def reconcile_published_olist(
@@ -140,4 +201,5 @@ def reconcile_published_olist(
         raise ReconciliationError(
             "Canonical aggregates do not match the verified source"
         )
+    _verify_source_rows(session, manifest, raw_version_dir, order_batch, item_batch)
     return source

@@ -1,5 +1,6 @@
 """Exercise the reviewed publication path against the test database."""
 
+import hashlib
 import json
 import os
 from datetime import UTC, datetime
@@ -21,7 +22,10 @@ from app.database.models.canonical import Order, OrderItem, Payment, Product
 from app.database.models.ingestion import DatasetSource, DatasetVersion, IngestionBatch
 from app.database.models.lineage import ProvenanceRecord, SourceEntityMap
 from app.database.models.user import User
+from app.ingestion.canonical_reconciliation import reconcile_published_olist
+from app.ingestion.manifests import DatasetSourceManifest
 from app.ingestion.olist_acquisition import FILES, SOURCE_NAME
+from app.ingestion.olist_reconciliation import ReconciliationError
 from app.ingestion.publication import PublicationError, publish_batch, validate_batch
 from app.ingestion.staging_service import _artifact_hashes
 
@@ -74,13 +78,45 @@ def test_commerce_publication_relationships_and_rollback(tmp_path):
                 )
             )
             session.flush()
+            raw_dir = tmp_path / "raw"
+            raw_dir.mkdir()
+            raw_files = []
+            for name, content in (
+                (FILES[0], b"order_id,order_status\no1,delivered\n"),
+                (FILES[1], b"order_id,order_item_id,price\no1,1,12.30\n"),
+            ):
+                (raw_dir / name).write_bytes(content)
+                raw_files.append(
+                    {"path": name, "sha256": hashlib.sha256(content).hexdigest()}
+                )
+            manifest = DatasetSourceManifest.model_validate(
+                {
+                    "source_name": SOURCE_NAME,
+                    "publisher": "Olist",
+                    "source_url": "https://example.com",
+                    "license_id": "fixture",
+                    "license_url": "https://example.com",
+                    "attribution_text": "fixture",
+                    "usage_restrictions": "fixture",
+                    "retrieved_at": now.isoformat(),
+                    "source_version": "fixture",
+                    "files": raw_files,
+                    "geography": "Brazil",
+                    "currency": "BRL",
+                }
+            ).model_dump(mode="json")
+            checksum = hashlib.sha256(
+                json.dumps(
+                    manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+                ).encode("utf-8")
+            ).hexdigest()
             session.add(
                 DatasetVersion(
                     id=version_id,
                     source_id=source_id,
                     version_label="fixture",
-                    checksum="a" * 64,
-                    file_manifest={},
+                    checksum=checksum,
+                    file_manifest=manifest,
                     retrieved_at=now,
                 )
             )
@@ -199,6 +235,21 @@ def test_commerce_publication_relationships_and_rollback(tmp_path):
                 )
                 == 1
             )
+
+            reconciled = reconcile_published_olist(
+                session, dataset_version_id=version_id, raw_version_dir=raw_dir
+            )
+            assert len(reconciled) == 1
+            assert reconciled[0].merchandise_brl == Decimal("12.30")
+            canonical_item = session.get(OrderItem, item_id)
+            canonical_item.price = Decimal("12.31")
+            session.flush()
+            with pytest.raises(ReconciliationError, match="do not match"):
+                reconcile_published_olist(
+                    session, dataset_version_id=version_id, raw_version_dir=raw_dir
+                )
+            canonical_item.price = Decimal("12.30")
+            session.flush()
 
             scope = MetricScope(
                 RecordOrigin.HISTORICAL, "BRL", dataset_version_id=version_id
