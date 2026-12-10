@@ -1,6 +1,6 @@
 """Read bounded, provenance-scoped sales cohorts from canonical records."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
 
@@ -301,11 +301,17 @@ def query_sales_summary(
         )
         for order in orders
     )
-    return summarize_sales(
+    result = summarize_sales(
         cohort,
         scope=scope,
         start=start,
         end=end,
         policy=policy,
         coverage_confirmed=True,
+    )
+    return replace(
+        result,
+        coverage_start=coverage.start,
+        coverage_end=coverage.end,
+        coverage_evidence=coverage.evidence_reference,
     )

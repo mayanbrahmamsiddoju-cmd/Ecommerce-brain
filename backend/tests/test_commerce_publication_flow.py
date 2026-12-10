@@ -342,6 +342,9 @@ def test_commerce_publication_relationships_and_rollback(tmp_path):
             )
             assert result.gmv == Decimal("12.30")
             assert result.eligible_order_count == 1
+            assert result.coverage_start == start
+            assert result.coverage_end == end
+            assert result.coverage_evidence == "fixture-reviewed-coverage"
             item_mapping = session.scalar(
                 select(SourceEntityMap).where(
                     SourceEntityMap.dataset_source_id == source_id,

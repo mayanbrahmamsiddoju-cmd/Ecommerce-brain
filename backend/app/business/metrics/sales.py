@@ -161,6 +161,9 @@ class SalesSummary:
     cancelled_order_count: int
     cohort_order_count: int
     cancellation_rate: Decimal | None
+    coverage_start: datetime | None = None
+    coverage_end: datetime | None = None
+    coverage_evidence: str | None = None
 
 
 def summarize_sales(
