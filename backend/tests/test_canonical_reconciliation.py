@@ -194,6 +194,23 @@ def test_reconciliation_matches_source_and_rejects_changed_amount(tmp_path):
                 session, dataset_version_id=version_id, raw_version_dir=tmp_path
             )
             assert result[0].merchandise_brl == Decimal("12.30")
+            item_lineage = session.get(ProvenanceRecord, item_prov)
+            mapping = next(
+                entry
+                for entry in session.query(SourceEntityMap).filter_by(
+                    dataset_source_id=source_id, canonical_entity_id=item_id
+                )
+            )
+            item_lineage.source_record_id = '["other-order","1"]'
+            mapping.source_record_id = item_lineage.source_record_id
+            session.flush()
+            with pytest.raises(ReconciliationError, match="relationship"):
+                reconcile_published_olist(
+                    session, dataset_version_id=version_id, raw_version_dir=tmp_path
+                )
+            item_lineage.source_record_id = '["o1","1"]'
+            mapping.source_record_id = item_lineage.source_record_id
+            session.flush()
             item.price = Decimal("12.31")
             session.flush()
             with pytest.raises(ReconciliationError, match="do not match"):

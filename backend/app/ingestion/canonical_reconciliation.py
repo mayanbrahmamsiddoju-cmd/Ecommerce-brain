@@ -24,6 +24,44 @@ from app.ingestion.olist_reconciliation import (
 )
 
 
+def _verify_item_relationships(
+    session: Session, order_batch: UUID, item_batch: UUID
+) -> None:
+    """Verify each item's documented source order against its actual parent."""
+    item_lineage = aliased(ProvenanceRecord)
+    order_lineage = aliased(ProvenanceRecord)
+    rows = session.execute(
+        select(
+            item_lineage.source_record_id,
+            order_lineage.source_record_id,
+            order_lineage.record_origin,
+            order_lineage.ingestion_batch_id,
+        )
+        .select_from(OrderItem)
+        .join(item_lineage, OrderItem.provenance_id == item_lineage.id)
+        .join(Order, OrderItem.order_id == Order.id)
+        .join(order_lineage, Order.provenance_id == order_lineage.id)
+        .where(item_lineage.ingestion_batch_id == item_batch)
+        .execution_options(yield_per=1000)
+    )
+    for source_key, order_key, origin, parent_batch in rows:
+        try:
+            parts = json.loads(source_key)
+        except (TypeError, ValueError):
+            raise ReconciliationError("Invalid canonical item source key") from None
+        if (
+            not isinstance(parts, list)
+            or len(parts) != 2
+            or not all(isinstance(part, str) and part.strip() for part in parts)
+            or parts[0] != order_key
+            or origin != "HISTORICAL"
+            or parent_batch != order_batch
+        ):
+            raise ReconciliationError(
+                "Canonical item relationship does not match source"
+            )
+
+
 def reconcile_published_olist(
     session: Session, *, dataset_version_id: UUID, raw_version_dir: Path
 ) -> tuple[StatusAggregate, ...]:
@@ -56,6 +94,7 @@ def reconcile_published_olist(
         raise ReconciliationError("Published commerce cohort is not valid") from exc
 
     source = reconcile_olist_statuses(manifest, raw_version_dir)
+    _verify_item_relationships(session, order_batch, item_batch)
     order_lineage = aliased(ProvenanceRecord)
     item_lineage = aliased(ProvenanceRecord)
     statement = (
