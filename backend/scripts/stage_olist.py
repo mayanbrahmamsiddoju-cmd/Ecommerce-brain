@@ -130,6 +130,11 @@ def stage(
             )
             if result["status"] == "FAILED" or not result["staging_completed"]:
                 raise RuntimeError("Staging failed; inspect the batch before retrying.")
+            if result["status"] == "QUARANTINED" or result["rows_rejected"]:
+                raise RuntimeError(
+                    "Batch contains quarantined rows; inspect the quality issues "
+                    "before continuing."
+                )
         print("Staging complete; canonical validation and publication remain pending.")
     finally:
         response = client.post(
