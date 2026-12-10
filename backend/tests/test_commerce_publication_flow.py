@@ -380,6 +380,23 @@ def test_commerce_publication_relationships_and_rollback(tmp_path):
                     coverage=coverage,
                 )
             item_provenance.transform_version = item_batch.transform_version
+            item_provenance.source_record_id = '["other-order","1"]'
+            item_mapping.source_record_id = item_provenance.source_record_id
+            session.flush()
+            with pytest.raises(
+                SalesDataUnavailable, match="source relationship mismatch"
+            ):
+                query_sales_summary(
+                    session,
+                    mode=DataMode.HISTORICAL,
+                    scope=scope,
+                    start=start,
+                    end=end,
+                    policy=policy,
+                    coverage=coverage,
+                )
+            item_provenance.source_record_id = '["o1","1"]'
+            item_mapping.source_record_id = item_provenance.source_record_id
             session.flush()
             source = session.get(DatasetSource, source_id)
             original_review = source.selection_review

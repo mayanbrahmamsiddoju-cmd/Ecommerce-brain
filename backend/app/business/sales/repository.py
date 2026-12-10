@@ -1,5 +1,6 @@
 """Read bounded, provenance-scoped sales cohorts from canonical records."""
 
+import json
 from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
@@ -281,17 +282,43 @@ def query_sales_summary(
                 )
                 .exists()
             )
+        item_lineage = aliased(ProvenanceRecord)
+        parent_lineage = aliased(ProvenanceRecord)
         rows = session.execute(
-            select(OrderItem, item_scope.label("in_scope"))
+            select(
+                OrderItem,
+                item_scope.label("in_scope"),
+                item_lineage.source_record_id,
+                parent_lineage.source_record_id,
+            )
+            .join(item_lineage, OrderItem.provenance_id == item_lineage.id)
+            .join(Order, OrderItem.order_id == Order.id)
+            .join(parent_lineage, Order.provenance_id == parent_lineage.id)
             .where(OrderItem.order_id.in_(grouped))
             .order_by(OrderItem.order_id, OrderItem.id)
             .limit(max_items + 1)
         ).all()
         if len(rows) > max_items:
             raise SalesDataUnavailable("Sales items exceed the configured limit")
-        for item, in_scope in rows:
+        for item, in_scope, item_key, order_key in rows:
             if not in_scope:
                 raise SalesDataUnavailable("Order item currency or provenance mismatch")
+            if historical_batches is not None:
+                try:
+                    parts = json.loads(item_key)
+                except (TypeError, ValueError):
+                    raise SalesDataUnavailable(
+                        "Invalid order item source identity"
+                    ) from None
+                if (
+                    not isinstance(parts, list)
+                    or len(parts) != 2
+                    or not all(isinstance(part, str) and part.strip() for part in parts)
+                    or parts[0] != order_key
+                ):
+                    raise SalesDataUnavailable(
+                        "Order item source relationship mismatch"
+                    )
             grouped[item.order_id].append(
                 SalesItem(item.id, item.order_id, scope, item.price * item.quantity)
             )
