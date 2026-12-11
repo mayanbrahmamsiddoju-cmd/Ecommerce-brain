@@ -25,6 +25,11 @@ from app.ingestion.olist_mapping import (
     map_payment,
     map_product,
 )
+from app.ingestion.olist_quarantine_plan import QuarantinePlanError
+from app.ingestion.olist_quarantine_service import (
+    QuarantineConflict,
+    record_olist_quarantine,
+)
 from app.ingestion.staging_service import _artifact_hashes
 
 
@@ -111,6 +116,32 @@ def _require_target(targets: set[tuple[UUID, str]], target_id: UUID, key: str) -
         )
 
 
+def _quarantine(
+    session: Session, batch: IngestionBatch, directory: Path
+) -> tuple[str | None, set[int]]:
+    """Recompute recorded exclusions from all four immutable staged artifacts."""
+    metadata = batch.validation_summary.get("time_quarantine")
+    if metadata is None:
+        peers = session.scalars(
+            select(IngestionBatch).where(
+                IngestionBatch.dataset_version_id == batch.dataset_version_id
+            )
+        ).all()
+        if any(
+            peer.validation_summary.get("time_quarantine") is not None for peer in peers
+        ):
+            raise PublicationError("Recorded quarantine plan is incomplete")
+        return None, set()
+    try:
+        plan = record_olist_quarantine(
+            session, batch.dataset_version_id, directory.parent, verify_only=True
+        )
+    except (QuarantineConflict, QuarantinePlanError) as exc:
+        raise PublicationError("Recorded quarantine plan is invalid or stale") from exc
+    name = batch.validation_summary.get("request", {}).get("file_name")
+    return plan["plan_sha256"], set(plan["excluded_lines"][name])
+
+
 def validate_batch(
     session: Session, batch: IngestionBatch, staging_directory: Path
 ) -> None:
@@ -142,6 +173,7 @@ def validate_batch(
         savepoint.rollback()
 
     review = review_for_version(source.selection_review, str(version.id)) or {}
+    plan_digest, _ = _quarantine(session, locked, staging_directory)
     locked.status = "VALIDATED"
     locked.validation_summary = {
         **locked.validation_summary,
@@ -152,6 +184,11 @@ def validate_batch(
             "transform_version": locked.transform_version,
             "source_timezone": review.get("source_timezone"),
             "source_timezone_evidence": review.get("source_timezone_evidence"),
+            **(
+                {"quarantine_plan_sha256": plan_digest}
+                if plan_digest is not None
+                else {}
+            ),
             "mapping_digest": _mapping_digest(
                 _required_mappings(
                     session,
@@ -233,13 +270,12 @@ def _publish_batch(
         "artifact_sha256"
     ):
         raise PublicationError("Staging artifact checksum mismatch")
-    if locked.status == "PUBLISHED":
-        return
-    if locked.status != "VALIDATED":
+    if locked.status not in ("VALIDATED", "PUBLISHED"):
         raise PublicationError(
             "Batch must pass canonical validation before publication"
         )
     mappings = _required_mappings(session, source.id, name)
+    plan_digest, excluded_lines = _quarantine(session, locked, staging_directory)
     if not trial and summary.get("canonical_validation") != {
         "status": "PASSED",
         "artifact_sha256": summary.get("artifact_sha256"),
@@ -247,14 +283,18 @@ def _publish_batch(
         "transform_version": locked.transform_version,
         "source_timezone": review.get("source_timezone"),
         "source_timezone_evidence": review.get("source_timezone_evidence"),
+        **({"quarantine_plan_sha256": plan_digest} if plan_digest is not None else {}),
         "mapping_digest": _mapping_digest(mappings),
     }:
         raise PublicationError("Batch validation evidence is missing or stale")
+    if locked.status == "PUBLISHED":
+        return
 
     context = SourceContext(
         version.id, locked.id, locked.mapping_version, locked.transform_version
     )
     count = 0
+    skipped: set[int] = set()
     published_orders = (
         _published_targets(session, Order, version.id)
         if name in (FILES[1], FILES[2])
@@ -281,6 +321,12 @@ def _publish_batch(
     with (staging_directory / "staged.jsonl").open(encoding="utf-8") as stream:
         for line in stream:
             record = json.loads(line)
+            source_line = record.get("source_end_line")
+            if source_line in excluded_lines:
+                if source_line in skipped:
+                    raise PublicationError("Duplicate excluded source line")
+                skipped.add(source_line)
+                continue
             values = record["values"]
             if name == FILES[0]:
                 timezone = review.get("source_timezone")
@@ -356,7 +402,7 @@ def _publish_batch(
             if len(pending) == 1000:
                 flush_rows()
     flush_rows()
-    if count != locked.rows_accepted:
+    if skipped != excluded_lines or count + len(skipped) != locked.rows_accepted:
         raise PublicationError("Staged row count does not match the batch")
     if _artifact_hashes(staging_directory.parent, locked.id) != summary.get(
         "artifact_sha256"

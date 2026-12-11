@@ -9,17 +9,21 @@ import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
+from app.database.models.canonical import Order
 from app.database.models.ingestion import (
     DataQualityIssue,
     DatasetSource,
     DatasetVersion,
     IngestionBatch,
 )
+from app.database.models.lineage import SourceEntityMap
+from app.database.models.user import User
 from app.ingestion.olist_acquisition import FILES, SOURCE_NAME
 from app.ingestion.olist_quarantine_service import (
     QuarantineConflict,
     record_olist_quarantine,
 )
+from app.ingestion.publication import PublicationError, publish_batch, validate_batch
 from app.ingestion.staging_service import _artifact_hashes
 
 
@@ -47,6 +51,7 @@ def test_record_quarantine_retry_and_rollback(tmp_path):
                 selection_review={
                     "dataset_version_id": str(version_id),
                     "status": "SELECTED",
+                    "mapping_status": "APPROVED_FOR_PUBLICATION",
                     "source_timezone": "America/Sao_Paulo",
                     "source_timezone_evidence": "Test assumption, not source evidence",
                 },
@@ -64,10 +69,36 @@ def test_record_quarantine_retry_and_rollback(tmp_path):
                 )
             )
             session.flush()
+            admin_id, good_id = uuid4(), uuid4()
+            session.add(
+                User(
+                    id=admin_id,
+                    email=f"{admin_id}@example.com",
+                    display_name="Reviewer",
+                    role="ADMIN",
+                    password_hash="test",
+                )
+            )
+            session.flush()
+            session.add(
+                SourceEntityMap(
+                    dataset_source_id=source_id,
+                    source_entity_type="order",
+                    source_record_id="good",
+                    canonical_entity_type="order",
+                    canonical_entity_id=good_id,
+                    mapping_method="SOURCE_PRIMARY_KEY",
+                    review_status="APPROVED",
+                    review_evidence="fixture",
+                    reviewed_by=admin_id,
+                    reviewed_at=now,
+                )
+            )
             rows = {
                 FILES[0]: [
                     {
                         "order_id": "good",
+                        "order_status": "delivered",
                         "order_purchase_timestamp": "2017-02-01 12:00:00",
                     },
                     {
@@ -79,8 +110,10 @@ def test_record_quarantine_retry_and_rollback(tmp_path):
                 FILES[2]: [{"order_id": "ambiguous"}],
                 FILES[3]: [{"product_id": "p1"}],
             }
+            batches = {}
             for name in FILES:
                 batch_id = uuid4()
+                batches[name] = batch_id
                 directory = tmp_path / str(batch_id)
                 directory.mkdir()
                 (directory / "manifest.json").write_text("{}", encoding="utf-8")
@@ -135,6 +168,31 @@ def test_record_quarantine_retry_and_rollback(tmp_path):
                 )
                 == 3
             )
+            order_batch = session.get(IngestionBatch, batches[FILES[0]])
+            order_dir = tmp_path / str(order_batch.id)
+            validate_batch(session, order_batch, order_dir)
+            publish_batch(session, order_batch, order_dir)
+            publish_batch(session, order_batch, order_dir)
+            assert session.get(Order, good_id) is not None
+            assert (
+                session.scalar(
+                    select(func.count()).select_from(Order).where(Order.id == good_id)
+                )
+                == 1
+            )
+            issue = session.scalar(
+                select(DataQualityIssue).where(
+                    DataQualityIssue.batch_id == order_batch.id
+                )
+            )
+            issue.details = {"plan_sha256": "tampered"}
+            session.flush()
+            with pytest.raises(QuarantineConflict, match="do not match"):
+                record_olist_quarantine(session, version_id, tmp_path, verify_only=True)
+            with pytest.raises(PublicationError, match="quarantine plan"):
+                publish_batch(session, order_batch, order_dir)
+            issue.details = {"plan_sha256": first["plan_sha256"]}
+            session.flush()
             source.selection_review = {
                 **source.selection_review,
                 "source_timezone_evidence": "changed",

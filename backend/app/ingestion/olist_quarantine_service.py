@@ -29,7 +29,7 @@ class QuarantineConflict(ValueError):
 
 
 def record_olist_quarantine(
-    session: Session, version_id: UUID, staging_root: Path
+    session: Session, version_id: UUID, staging_root: Path, *, verify_only: bool = False
 ) -> dict:
     """Persist deterministic issue references and metadata, or verify a retry.
 
@@ -76,7 +76,7 @@ def record_olist_quarantine(
             continue
         if (
             name in batches
-            or batch.status != "RUNNING"
+            or batch.status not in ("RUNNING", "VALIDATED", "PUBLISHED")
             or summary.get("staging_completed") is not True
             or batch.rows_rejected != 0
             or batch.rows_read != batch.rows_accepted
@@ -144,6 +144,8 @@ def record_olist_quarantine(
                     "Recorded quarantine plan or issues do not match"
                 )
             continue
+        if verify_only or batch.status != "RUNNING":
+            raise QuarantineConflict("Quarantine plan is not fully recorded")
         if issues:
             raise QuarantineConflict("Untracked time quarantine issues already exist")
         for line, reason in expected:
@@ -167,5 +169,14 @@ def record_olist_quarantine(
         "dataset_version_id": str(version_id),
         "plan_sha256": digest,
         "excluded_counts": {name: len(exclusions[name]) for name in FILES},
+        **(
+            {
+                "excluded_lines": {
+                    name: [line for line, _ in exclusions[name]] for name in FILES
+                }
+            }
+            if verify_only
+            else {}
+        ),
         "created": changed,
     }
