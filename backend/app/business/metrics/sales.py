@@ -164,6 +164,8 @@ class SalesSummary:
     coverage_start: datetime | None = None
     coverage_end: datetime | None = None
     coverage_evidence: str | None = None
+    source_timezone: str | None = None
+    source_timezone_evidence: str | None = None
 
 
 def summarize_sales(

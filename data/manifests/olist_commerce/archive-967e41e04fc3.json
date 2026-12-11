@@ -39,12 +39,14 @@
   "privacy_reviewed": true,
   "rationale": "Selected only for restricted local non-commercial historical staging. Kaggle identifies CC BY-NC-SA 4.0; preserve attribution and applicable share-alike terms. Four reviewed commerce files contain pseudonymous identifiers and require access-controlled storage; review text, location, customer and seller files are excluded. No canonical publication or cross-source join is approved.",
   "known_limitations": [
-    "Source timestamps are naive; timezone semantics need review.",
+    "Source timestamps are naive; America/Sao_Paulo is a project assumption, not a source-verified timezone. Time-based results are conditional on that assumption.",
     "Order identifiers and customer identifiers are pseudonymous, not anonymous guarantees.",
     "Reviews, geolocation, customer and seller files excluded pending review.",
     "No canonical mapping or publication is approved.",
     "Raw, staged and quarantined files may contain pseudonymous identifiers; access controls and safe retention must be applied locally.",
     "Archive modification time was recorded as retrieved_at; the actual retrieval time is not independently verified."
   ],
-  "mapping_status": "PENDING_REVIEW"
+  "mapping_status": "PENDING_REVIEW",
+  "source_timezone": "America/Sao_Paulo",
+  "source_timezone_evidence": "Owner-authorized project assumption for this Brazilian historical dataset; the publisher's timestamp timezone has not been verified. Not source evidence. UTC conversions and time-window metrics are conditional on this assumption. Ambiguous and nonexistent local times must be rejected."
 }

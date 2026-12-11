@@ -65,6 +65,8 @@ def test_commerce_publication_relationships_and_rollback(tmp_path):
                         "dataset_version_id": str(version_id),
                         "status": "SELECTED",
                         "mapping_status": "APPROVED_FOR_PUBLICATION",
+                        "source_timezone": "America/Sao_Paulo",
+                        "source_timezone_evidence": "Project assumption; source timezone not verified",
                         "coverage_start_utc": "2017-02-01T00:00:00Z",
                         "coverage_end_utc": "2017-02-02T00:00:00Z",
                         "coverage_evidence": "fixture-reviewed-coverage",
@@ -402,6 +404,11 @@ def test_commerce_publication_relationships_and_rollback(tmp_path):
             assert result.coverage_start == start
             assert result.coverage_end == end
             assert result.coverage_evidence == "fixture-reviewed-coverage"
+            assert result.source_timezone == "America/Sao_Paulo"
+            assert (
+                result.source_timezone_evidence
+                == "Project assumption; source timezone not verified"
+            )
             item_mapping = session.scalar(
                 select(SourceEntityMap).where(
                     SourceEntityMap.dataset_source_id == source_id,
@@ -618,6 +625,12 @@ def test_commerce_publication_relationships_and_rollback(tmp_path):
                     }
                 ],
             )
+            source.selection_review = {
+                key: value
+                for key, value in source.selection_review.items()
+                if key not in ("source_timezone", "source_timezone_evidence")
+            }
+            session.flush()
             with pytest.raises(PublicationError, match="no verified timezone"):
                 validate_batch(session, naive_batch, naive_dir)
             assert session.get(Order, naive_order_id) is None

@@ -143,7 +143,7 @@ def _require_published_olist_cohort(
 
 def _require_reviewed_coverage(
     session: Session, version_id: UUID, coverage: VerifiedCoverage, policy: SalesPolicy
-) -> None:
+) -> dict:
     """Bind historical UTC coverage to the exact reviewed dataset version."""
     row = session.execute(
         select(DatasetSource, DatasetVersion)
@@ -191,6 +191,7 @@ def _require_reviewed_coverage(
             raise ValueError
     except (KeyError, TypeError, ValueError):
         raise SalesDataUnavailable("Reviewed source coverage is unavailable") from None
+    return review
 
 
 def query_sales_summary(
@@ -217,10 +218,13 @@ def query_sales_summary(
     if not 1 <= max_orders <= 10000 or not 1 <= max_items <= 50000:
         raise ValueError("Cohort limits are outside the allowed range")
     historical_batches: tuple[UUID, UUID] | None = None
+    timezone_review: dict = {}
     if scope.origin == RecordOrigin.HISTORICAL:
         if scope.dataset_version_id is None:
             raise SalesDataUnavailable("Historical dataset version is required")
-        _require_reviewed_coverage(session, scope.dataset_version_id, coverage, policy)
+        timezone_review = _require_reviewed_coverage(
+            session, scope.dataset_version_id, coverage, policy
+        )
         historical_batches = _require_published_olist_cohort(
             session, scope.dataset_version_id
         )
@@ -341,4 +345,6 @@ def query_sales_summary(
         coverage_start=coverage.start,
         coverage_end=coverage.end,
         coverage_evidence=coverage.evidence_reference,
+        source_timezone=timezone_review.get("source_timezone"),
+        source_timezone_evidence=timezone_review.get("source_timezone_evidence"),
     )
