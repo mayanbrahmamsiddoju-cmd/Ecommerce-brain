@@ -23,6 +23,11 @@ from app.database.models.lineage import ProvenanceRecord
 from app.ingestion.catalog import review_for_version
 from app.ingestion.manifests import DatasetSourceManifest
 from app.ingestion.olist_acquisition import FILES
+from app.ingestion.olist_quarantine_plan import QuarantinePlanError
+from app.ingestion.olist_quarantine_service import (
+    QuarantineConflict,
+    record_olist_quarantine,
+)
 from app.ingestion.olist_reconciliation import (
     ReconciliationError,
     StatusAggregate,
@@ -107,22 +112,29 @@ def _verify_source_rows(
     order_batch: UUID,
     item_batch: UUID,
     source_timezone: str | None,
+    excluded_orders: frozenset[int] = frozenset(),
+    excluded_items: frozenset[int] = frozenset(),
 ) -> None:
     """Compare source identities, timestamps and values without exposing keys."""
     with (raw_dir / FILES[0]).open(encoding="utf-8-sig", newline="") as stream:
-        orders = {
-            row["order_id"]: (row["order_status"], row["order_purchase_timestamp"])
-            for row in csv.DictReader(stream)
-        }
+        reader = csv.DictReader(stream)
+        orders = {}
+        for row in reader:
+            if reader.line_num not in excluded_orders:
+                orders[row["order_id"]] = (
+                    row["order_status"],
+                    row["order_purchase_timestamp"],
+                )
     with (raw_dir / FILES[1]).open(encoding="utf-8-sig", newline="") as stream:
-        items = {
-            (row["order_id"], row["order_item_id"]): (
-                row["price"],
-                row["freight_value"],
-                row["product_id"],
-            )
-            for row in csv.DictReader(stream)
-        }
+        reader = csv.DictReader(stream)
+        items = {}
+        for row in reader:
+            if reader.line_num not in excluded_items:
+                items[(row["order_id"], row["order_item_id"])] = (
+                    row["price"],
+                    row["freight_value"],
+                    row["product_id"],
+                )
 
     rows = session.execute(
         select(
@@ -198,7 +210,11 @@ def _verify_source_rows(
 
 
 def reconcile_published_olist(
-    session: Session, *, dataset_version_id: UUID, raw_version_dir: Path
+    session: Session,
+    *,
+    dataset_version_id: UUID,
+    raw_version_dir: Path,
+    staging_root: Path | None = None,
 ) -> tuple[StatusAggregate, ...]:
     """Return matching source aggregates, or fail without modifying business data.
 
@@ -223,12 +239,36 @@ def reconcile_published_olist(
         or hashlib.sha256(encoded).hexdigest() != version.checksum
     ):
         raise ReconciliationError("Manifest does not match the dataset version")
+    plan = None
+    if staging_root is not None:
+        try:
+            plan = record_olist_quarantine(
+                session, version.id, staging_root, verify_only=True
+            )
+        except (QuarantineConflict, QuarantinePlanError) as exc:
+            raise ReconciliationError("Quarantine plan cannot be verified") from exc
     try:
-        order_batch, item_batch = _require_published_olist_cohort(session, version.id)
+        order_batch, item_batch = _require_published_olist_cohort(
+            session,
+            version.id,
+            verified_exclusions=plan["excluded_counts"] if plan else None,
+            quarantine_digest=plan["plan_sha256"] if plan else None,
+        )
     except SalesDataUnavailable as exc:
         raise ReconciliationError("Published commerce cohort is not valid") from exc
 
-    source = reconcile_olist_statuses(manifest, raw_version_dir)
+    excluded_orders = (
+        frozenset(plan["excluded_lines"][FILES[0]]) if plan else frozenset()
+    )
+    excluded_items = (
+        frozenset(plan["excluded_lines"][FILES[1]]) if plan else frozenset()
+    )
+    source = reconcile_olist_statuses(
+        manifest,
+        raw_version_dir,
+        excluded_order_lines=excluded_orders,
+        excluded_item_lines=excluded_items,
+    )
     _verify_item_relationships(session, order_batch, item_batch)
     order_lineage = aliased(ProvenanceRecord)
     item_lineage = aliased(ProvenanceRecord)
@@ -290,5 +330,7 @@ def reconcile_published_olist(
         order_batch,
         item_batch,
         review.get("source_timezone"),
+        excluded_orders,
+        excluded_items,
     )
     return source

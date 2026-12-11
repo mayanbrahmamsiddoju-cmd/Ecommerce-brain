@@ -52,9 +52,13 @@ class SalesDataUnavailable(ValueError):
 
 
 def _require_published_olist_cohort(
-    session: Session, version_id: UUID
+    session: Session,
+    version_id: UUID,
+    *,
+    verified_exclusions: dict[str, int] | None = None,
+    quarantine_digest: str | None = None,
 ) -> tuple[UUID, UUID]:
-    """Return the unique complete order and item batch IDs for this version."""
+    """Return valid order and item batches; exclusions require a verified plan."""
     source = session.scalar(
         select(DatasetSource)
         .join(DatasetVersion, DatasetVersion.source_id == DatasetSource.id)
@@ -133,7 +137,27 @@ def _require_published_olist_cohort(
                 approved_identity,
             )
         )
-        if actual != batch.rows_accepted:
+        excluded = 0
+        if (
+            verified_exclusions is None
+            and batch.validation_summary.get("time_quarantine") is not None
+        ):
+            raise SalesDataUnavailable("Quarantine plan must be verified")
+        if verified_exclusions is not None:
+            quarantine = batch.validation_summary.get("time_quarantine")
+            excluded = verified_exclusions.get(file_name, -1)
+            if (
+                not isinstance(quarantine, dict)
+                or not quarantine_digest
+                or quarantine.get("plan_sha256") != quarantine_digest
+                or validation.get("quarantine_plan_sha256") != quarantine_digest
+                or type(excluded) is not int
+                or excluded < 0
+                or excluded > batch.rows_accepted
+                or quarantine.get("rows_excluded") != excluded
+            ):
+                raise SalesDataUnavailable("Verified quarantine evidence is stale")
+        if actual != batch.rows_accepted - excluded:
             raise SalesDataUnavailable(
                 "Published commerce row counts do not match the batch"
             )
