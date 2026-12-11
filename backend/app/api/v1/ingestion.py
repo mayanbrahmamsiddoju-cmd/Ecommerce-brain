@@ -28,6 +28,11 @@ from app.ingestion.mapping_batch import (
     create_pending_source_mappings,
 )
 from app.ingestion.mapping_review_batch import review_source_key_batch
+from app.ingestion.olist_quarantine_plan import QuarantinePlanError
+from app.ingestion.olist_quarantine_service import (
+    QuarantineConflict,
+    record_olist_quarantine,
+)
 from app.ingestion.paths import ingestion_directories
 from app.ingestion.publication import PublicationError, publish_batch, validate_batch
 from app.ingestion.repository import (
@@ -350,6 +355,45 @@ def publish_canonical_batch(
     batch_id: UUID, request: Request, admin: Admin
 ) -> StageBatchResponse:
     return _transition_batch(batch_id, request, admin, publish=True)
+
+
+@router.post("/versions/{version_id}/time-quarantine")
+def quarantine_olist_times(version_id: UUID, request: Request, admin: Admin) -> dict:
+    """Record time-related data-quality issues without publishing the dataset."""
+    try:
+        with get_session() as session:
+            _check_admin(session, admin)
+            version = session.get(DatasetVersion, version_id)
+            source = session.get(DatasetSource, version.source_id) if version else None
+            if version is None or source is None:
+                raise ApiError(404, "RESOURCE_NOT_FOUND", "Dataset version not found.")
+            _, staging_root = ingestion_directories(source.name, version.version_label)
+            result = record_olist_quarantine(session, version_id, staging_root)
+            if result["created"]:
+                session.add(
+                    AuditEvent(
+                        actor_id=admin.id,
+                        action="INGESTION_TIME_QUARANTINE_RECORDED",
+                        resource_type="DATASET_SOURCE",
+                        resource_id=source.id,
+                        request_id=request.state.request_id,
+                        after_data={
+                            "dataset_version_id": str(version_id),
+                            "plan_sha256": result["plan_sha256"],
+                            "excluded_counts": result["excluded_counts"],
+                        },
+                    )
+                )
+            session.commit()
+            return result
+    except (QuarantineConflict, QuarantinePlanError, StagingBatchConflict):
+        raise ApiError(
+            409, "CONFLICT", "The quarantine plan cannot be recorded safely."
+        ) from None
+    except (ConfigurationError, SQLAlchemyError, OSError):
+        raise ApiError(
+            503, "DEPENDENCY_UNAVAILABLE", "The service is not ready."
+        ) from None
 
 
 @router.post("/batches/{batch_id}/mapping-proposals")
