@@ -28,7 +28,10 @@ def test_reconciliation_matches_source_and_rejects_changed_amount(tmp_path):
     now = datetime.now(UTC)
     files = []
     for name, content in (
-        (FILES[0], b"order_id,order_status\no1,delivered\n"),
+        (
+            FILES[0],
+            b"order_id,order_status,order_purchase_timestamp\no1,delivered,2017-02-01T12:30:00-03:00\n",
+        ),
         (
             FILES[1],
             b"order_id,order_item_id,price,freight_value,product_id\no1,1,12.30,4.25,p1\n",
@@ -176,7 +179,8 @@ def test_reconciliation_matches_source_and_rejects_changed_amount(tmp_path):
                 Order(
                     id=order_id,
                     provenance_id=order_prov,
-                    placed_at=now,
+                    placed_at=datetime(2017, 2, 1, 15, 30, tzinfo=UTC),
+                    source_placed_at="2017-02-01T12:30:00-03:00",
                     status="delivered",
                     currency="BRL",
                 )
@@ -198,6 +202,15 @@ def test_reconciliation_matches_source_and_rejects_changed_amount(tmp_path):
                 session, dataset_version_id=version_id, raw_version_dir=tmp_path
             )
             assert result[0].merchandise_brl == Decimal("12.30")
+            order = session.get(Order, order_id)
+            order.placed_at = now
+            session.flush()
+            with pytest.raises(ReconciliationError, match="timestamp"):
+                reconcile_published_olist(
+                    session, dataset_version_id=version_id, raw_version_dir=tmp_path
+                )
+            order.placed_at = datetime(2017, 2, 1, 15, 30, tzinfo=UTC)
+            session.flush()
             item_lineage = session.get(ProvenanceRecord, item_prov)
             mapping = next(
                 entry

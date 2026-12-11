@@ -16,10 +16,12 @@ from app.business.sales.repository import (
     _require_published_olist_cohort,
 )
 from app.database.models.canonical import Order, OrderItem, Product
-from app.database.models.ingestion import DatasetVersion
+from app.database.models.ingestion import DatasetSource, DatasetVersion
 from app.database.models.lineage import ProvenanceRecord
+from app.ingestion.catalog import review_for_version
 from app.ingestion.manifests import DatasetSourceManifest
 from app.ingestion.olist_acquisition import FILES
+from app.ingestion.olist_mapping import OlistMappingError, _timestamp
 from app.ingestion.olist_reconciliation import (
     ReconciliationError,
     StatusAggregate,
@@ -72,11 +74,13 @@ def _verify_source_rows(
     raw_dir: Path,
     order_batch: UUID,
     item_batch: UUID,
+    source_timezone: str | None,
 ) -> None:
-    """Compare exact identities, statuses and item prices without exposing keys."""
+    """Compare source identities, timestamps and values without exposing keys."""
     with (raw_dir / FILES[0]).open(encoding="utf-8-sig", newline="") as stream:
         orders = {
-            row["order_id"]: row["order_status"] for row in csv.DictReader(stream)
+            row["order_id"]: (row["order_status"], row["order_purchase_timestamp"])
+            for row in csv.DictReader(stream)
         }
     with (raw_dir / FILES[1]).open(encoding="utf-8-sig", newline="") as stream:
         items = {
@@ -89,15 +93,33 @@ def _verify_source_rows(
         }
 
     rows = session.execute(
-        select(ProvenanceRecord.source_record_id, Order.status)
+        select(
+            ProvenanceRecord.source_record_id,
+            Order.status,
+            Order.source_placed_at,
+            Order.placed_at,
+        )
         .select_from(Order)
         .join(ProvenanceRecord, Order.provenance_id == ProvenanceRecord.id)
         .where(ProvenanceRecord.ingestion_batch_id == order_batch)
         .execution_options(yield_per=1000)
     )
-    for key, status in rows:
-        if orders.pop(key, None) != status:
+    for key, status, original_time, placed_at in rows:
+        source = orders.pop(key, None)
+        if source is None or source != (status, original_time):
             raise ReconciliationError("Canonical order values do not match the source")
+        try:
+            expected = _timestamp(
+                {"order_purchase_timestamp": source[1]},
+                "order_purchase_timestamp",
+                source_timezone,
+            ).utc_instant
+        except OlistMappingError:
+            raise ReconciliationError("Source timestamp cannot be verified") from None
+        if expected is None or placed_at != expected:
+            raise ReconciliationError(
+                "Canonical order timestamp does not match the source"
+            )
     if orders:
         raise ReconciliationError("Canonical order identities do not match the source")
 
@@ -232,5 +254,20 @@ def reconcile_published_olist(
         raise ReconciliationError(
             "Canonical aggregates do not match the verified source"
         )
-    _verify_source_rows(session, manifest, raw_version_dir, order_batch, item_batch)
+    source_record = session.get(DatasetSource, version.source_id)
+    review = (
+        review_for_version(source_record.selection_review, str(version.id))
+        if source_record
+        else None
+    )
+    if not review:
+        raise ReconciliationError("Reviewed source metadata is unavailable")
+    _verify_source_rows(
+        session,
+        manifest,
+        raw_version_dir,
+        order_batch,
+        item_batch,
+        review.get("source_timezone"),
+    )
     return source
