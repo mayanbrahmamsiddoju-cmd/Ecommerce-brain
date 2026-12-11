@@ -3,9 +3,11 @@
 import csv
 import hashlib
 import json
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import ValidationError
 from sqlalchemy import distinct, func, select
@@ -21,7 +23,6 @@ from app.database.models.lineage import ProvenanceRecord
 from app.ingestion.catalog import review_for_version
 from app.ingestion.manifests import DatasetSourceManifest
 from app.ingestion.olist_acquisition import FILES
-from app.ingestion.olist_mapping import OlistMappingError, _timestamp
 from app.ingestion.olist_reconciliation import (
     ReconciliationError,
     StatusAggregate,
@@ -68,6 +69,37 @@ def _verify_item_relationships(
             )
 
 
+def _verify_order_timestamp(
+    original: str, instant: datetime | None, timezone: str | None
+) -> None:
+    """Check the instant against the source wall time independently of the loader."""
+    try:
+        if len(original) < 19 or original[10] not in ("T", " "):
+            raise ValueError
+        parsed = datetime.fromisoformat(original)
+        if instant is None or instant.utcoffset() is None:
+            raise ValueError
+        if parsed.utcoffset() is not None:
+            matches = parsed.astimezone(UTC) == instant.astimezone(UTC)
+        else:
+            if not timezone:
+                raise ValueError
+            zone = ZoneInfo(timezone)
+            local = instant.astimezone(zone)
+            matches = local.replace(tzinfo=None) == parsed
+            # Both folds must have the same offset, excluding gaps and overlaps.
+            matches = matches and (
+                parsed.replace(tzinfo=zone, fold=0).utcoffset()
+                == parsed.replace(tzinfo=zone, fold=1).utcoffset()
+            )
+        if not matches:
+            raise ValueError
+    except (TypeError, ValueError, ZoneInfoNotFoundError):
+        raise ReconciliationError(
+            "Canonical order timestamp does not match the source"
+        ) from None
+
+
 def _verify_source_rows(
     session: Session,
     manifest: DatasetSourceManifest,
@@ -108,18 +140,7 @@ def _verify_source_rows(
         source = orders.pop(key, None)
         if source is None or source != (status, original_time):
             raise ReconciliationError("Canonical order values do not match the source")
-        try:
-            expected = _timestamp(
-                {"order_purchase_timestamp": source[1]},
-                "order_purchase_timestamp",
-                source_timezone,
-            ).utc_instant
-        except OlistMappingError:
-            raise ReconciliationError("Source timestamp cannot be verified") from None
-        if expected is None or placed_at != expected:
-            raise ReconciliationError(
-                "Canonical order timestamp does not match the source"
-            )
+        _verify_order_timestamp(source[1], placed_at, source_timezone)
     if orders:
         raise ReconciliationError("Canonical order identities do not match the source")
 
