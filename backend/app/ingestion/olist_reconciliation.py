@@ -54,37 +54,51 @@ def _rows(stream, required: set[str]):
     for row in reader:
         if None in row or None in row.values():
             raise ReconciliationError("Malformed source row")
-        yield row
+        yield reader.line_num, row
 
 
 def reconcile_olist_statuses(
-    manifest: DatasetSourceManifest, raw_version_dir: Path
+    manifest: DatasetSourceManifest,
+    raw_version_dir: Path,
+    *,
+    excluded_order_lines: frozenset[int] = frozenset(),
+    excluded_item_lines: frozenset[int] = frozenset(),
 ) -> tuple[StatusAggregate, ...]:
     """Aggregate source item prices by status, excluding freight, without writes.
 
     Exact same-source keys are checked for uniqueness and referential integrity.
-    Output is not evidence of UTC time coverage or approval of canonical joins.
+    Exclusions refer to CSV record end lines and must cover both an excluded
+    order and every one of its items. Callers must independently verify that the
+    exclusion set is an authorized, checksum-bound quarantine plan. Output is
+    not evidence of UTC time coverage or approval of canonical joins.
     """
     if manifest.source_name != SOURCE_NAME or manifest.currency != "BRL":
         raise ReconciliationError("Olist reconciliation requires the BRL Olist source")
     _verify(manifest, raw_version_dir)
     orders: dict[str, str] = {}
+    excluded_orders: set[str] = set()
+    seen_order_exclusions: set[int] = set()
+    seen_item_exclusions: set[int] = set()
     order_counts: dict[str, int] = defaultdict(int)
     with (raw_version_dir / FILES[0]).open(encoding="utf-8-sig", newline="") as stream:
-        for row in _rows(stream, {"order_id", "order_status"}):
+        for line, row in _rows(stream, {"order_id", "order_status"}):
             key = _required(row, "order_id")
             status = _required(row, "order_status")
             if key in orders:
                 raise ReconciliationError("Duplicate order key")
             orders[key] = status
-            order_counts[status] += 1
+            if line in excluded_order_lines:
+                seen_order_exclusions.add(line)
+                excluded_orders.add(key)
+            else:
+                order_counts[status] += 1
 
     seen_items: set[tuple[str, str]] = set()
     orders_with_items: set[str] = set()
     item_counts: dict[str, int] = defaultdict(int)
     totals: dict[str, Decimal] = defaultdict(Decimal)
     with (raw_version_dir / FILES[1]).open(encoding="utf-8-sig", newline="") as stream:
-        for row in _rows(stream, {"order_id", "order_item_id", "price"}):
+        for line, row in _rows(stream, {"order_id", "order_item_id", "price"}):
             order_id = _required(row, "order_id")
             key = (order_id, _required(row, "order_item_id"))
             if key in seen_items:
@@ -99,14 +113,27 @@ def reconcile_olist_statuses(
                 raise ReconciliationError("Invalid item price") from exc
             if not amount.is_finite() or amount < 0 or amount.as_tuple().exponent < -2:
                 raise ReconciliationError("Invalid item price")
+            excluded = line in excluded_item_lines
+            if excluded != (order_id in excluded_orders):
+                raise ReconciliationError(
+                    "Excluded item does not match its parent order"
+                )
+            if excluded:
+                seen_item_exclusions.add(line)
+                continue
             orders_with_items.add(order_id)
             item_counts[status] += 1
             totals[status] += amount
 
+    if (
+        seen_order_exclusions != excluded_order_lines
+        or seen_item_exclusions != excluded_item_lines
+    ):
+        raise ReconciliationError("Exclusion references do not match source rows")
     _verify(manifest, raw_version_dir)
     missing: dict[str, int] = defaultdict(int)
     for order_id, status in orders.items():
-        if order_id not in orders_with_items:
+        if order_id not in excluded_orders and order_id not in orders_with_items:
             missing[status] += 1
     return tuple(
         StatusAggregate(
